@@ -5,9 +5,12 @@ import { AppService } from './app.service.js';
 import { GeminiModule } from './gemini/gemini.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { OrdersModule } from './orders/orders.module.js';
+import { PaymentsModule } from './payments/payments.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { QuotesModule } from './quotes/quotes.module.js';
 import { ShopsModule } from './shops/shops.module.js';
+import { SubscriptionsModule } from './subscriptions/subscriptions.module.js';
+import { UploadsModule } from './uploads/uploads.module.js';
 import { UsersModule } from './users/users.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -24,6 +27,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     GeminiModule,
     UsersModule,
     ShopsModule,
+    SubscriptionsModule,
+    PaymentsModule,
+    UploadsModule,
     QuotesModule,
     OrdersModule,
   ],

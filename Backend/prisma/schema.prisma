@@ -17,36 +17,129 @@ enum OtpPurpose {
   REGISTER_VERIFY
 }
 
+enum PlanTier {
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
 model Shop {
-  id           String    @id @default(cuid())
-  slug         String    @unique
+  id           String            @id @default(cuid())
+  slug         String            @unique
   name         String
   nameAm       String?
+  description  String?
   location     String?
-  deliveryFee  Float?
-  deliveryNote String?
-  createdAt    DateTime  @default(now())
+  address      String?
+  latitude     Float?
+  longitude    Float?
+  logoUrl      String?
+  photoUrls    String[]          @default([])
+  deliveryFee            Float?
+  deliveryNote           String?
+  loginUsername          String?           @unique
+  loginPasswordHash      String?
+  mustChangeShopPassword Boolean           @default(false)
+  ownerId                String?
+  owner        User?             @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  createdAt    DateTime          @default(now())
   products     Product[]
   quotes       Quote[]
   orders       Order[]
-  owner        User?
+  subscription ShopSubscription?
+  payments     Payment[]
+
+  @@index([ownerId])
+}
+
+model SubscriptionPlan {
+  id            String             @id @default(cuid())
+  tier          PlanTier           @unique
+  name          String
+  tagline       String
+  priceMonthly  Float
+  maxProducts   Int
+  maxQuotesMo   Int
+  searchRankPct Int                @default(50)
+  features      String[]
+  isPopular     Boolean            @default(false)
+  createdAt     DateTime           @default(now())
+  subscriptions ShopSubscription[]
+  payments      Payment[]
+}
+
+model ShopSubscription {
+  id         String             @id @default(cuid())
+  shopId     String             @unique
+  shop       Shop               @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  planId     String
+  plan       SubscriptionPlan   @relation(fields: [planId], references: [id])
+  status     SubscriptionStatus @default(PENDING_PAYMENT)
+  startsAt   DateTime?
+  endsAt     DateTime?
+  paymentRef String?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  @@index([planId])
+  @@index([status])
+}
+
+model Payment {
+  id            String           @id @default(cuid())
+  txRef         String           @unique
+  shopId        String
+  shop          Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  planId        String
+  plan          SubscriptionPlan @relation(fields: [planId], references: [id])
+  userId        String?
+  user          User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  amount        Float
+  currency      String           @default("ETB")
+  provider      String           @default("CHAPA")
+  status        PaymentStatus    @default(PENDING)
+  checkoutUrl   String?
+  chapaRef      String?
+  credentialsSent Boolean        @default(false)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([shopId])
+  @@index([txRef])
+  @@index([status])
 }
 
 model User {
-  id              String   @id @default(cuid())
-  email           String   @unique
-  name            String
-  passwordHash    String
-  role            Role     @default(USER)
-  isActive        Boolean  @default(true)
-  isEmailVerified Boolean  @default(false)
-  shopId          String?  @unique
-  shop            Shop?    @relation(fields: [shopId], references: [id], onDelete: SetNull)
-  quotes          Quote[]
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  name               String
+  passwordHash       String
+  role               Role      @default(USER)
+  isActive           Boolean   @default(true)
+  isEmailVerified    Boolean   @default(false)
+  mustChangePassword Boolean   @default(false)
+  shopId             String?
+  shops              Shop[]
+  quotes             Quote[]
+  payments           Payment[]
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   @@index([role])
+  @@index([shopId])
 }
 
 model EmailOtp {
@@ -70,10 +163,15 @@ model Product {
   shop           Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
   nameEn         String
   nameAm         String
+  sku            String?
   aliases        String[]
   unit           String
   unitAm         String?
   price          Float
+  stockQty       Int?
+  inStock        Boolean  @default(true)
+  photoUrl       String?
+  photoUrls      String[] @default([])
   priceUpdatedAt DateTime @default(now())
 
   @@index([shopId])
@@ -85,8 +183,10 @@ model Quote {
   shop        Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
   userId      String?
   user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-  rawRequest  String
-  itemsJson   Json
+  rawRequest       String
+  correctedRequest String?
+  buyerEmail       String?
+  itemsJson        Json
   subtotal    Float
   deliveryFee Float?
   total       Float?

@@ -8,6 +8,8 @@ export interface PricedCatalogProduct {
   unit: string;
   unitAm: string | null;
   price: number;
+  stockQty?: number | null;
+  inStock?: boolean;
   priceUpdatedAt: Date;
 }
 
@@ -149,6 +151,19 @@ export function calculateQuote(
     if (entry.quantity > 10000) {
       notes.push(
         `Large quantity requested for ${product.nameEn} (${entry.quantity} ${product.unit}). Owner confirmation required.`,
+      );
+    }
+
+    if (product.inStock === false) {
+      notes.push(
+        `${product.nameEn} is currently marked out of stock — owner must confirm availability before order approval.`,
+      );
+    } else if (
+      typeof product.stockQty === 'number' &&
+      entry.quantity > product.stockQty
+    ) {
+      notes.push(
+        `Requested ${entry.quantity} ${product.unit} of ${product.nameEn} exceeds listed stock (${product.stockQty}) — owner must confirm availability.`,
       );
     }
 

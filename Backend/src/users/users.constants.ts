@@ -15,6 +15,7 @@ export const SAFE_USER_SELECT = {
   role: true,
   isActive: true,
   isEmailVerified: true,
+  mustChangePassword: true,
   shopId: true,
   createdAt: true,
   updatedAt: true,
@@ -27,6 +28,7 @@ export interface SafeUser {
   role: AppRole;
   isActive: boolean;
   isEmailVerified: boolean;
+  mustChangePassword: boolean;
   shopId: string | null;
   createdAt: Date;
   updatedAt: Date;

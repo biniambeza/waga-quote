@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -64,6 +65,22 @@ export class AuthController {
   @HttpCode(200)
   login(@Body() body: unknown) {
     return this.authService.login(parseLoginInput(body));
+  }
+
+  @Post('shop-login')
+  @HttpCode(200)
+  shopLogin(@CurrentUser() actor: SafeUser, @Body() body: unknown) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('Request body must be a JSON object.');
+    }
+    const obj = body as Record<string, unknown>;
+    if (typeof obj.username !== 'string' || !obj.username.trim()) {
+      throw new BadRequestException('Shop username is required.');
+    }
+    if (typeof obj.password !== 'string' || !obj.password) {
+      throw new BadRequestException('Shop password is required.');
+    }
+    return this.authService.shopLogin(obj.username, obj.password, actor);
   }
 
   @Get('me')

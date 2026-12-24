@@ -5,7 +5,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
-import { GeminiService } from '../gemini/gemini.service.js';
+import {
+  GeminiService,
+  type ConversationTurn,
+  type PriceInsightSummary,
+  type ProjectEstimateLine,
+  type ProjectEstimateSummary,
+} from '../gemini/gemini.service.js';
+import { MailService } from '../mail/mail.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { SafeUser } from '../users/users.constants.js';
 import { calculateQuote } from './quote-calculator.js';
@@ -19,6 +26,8 @@ export interface CreateQuoteInput {
   request: string;
   shopSlug?: string;
   clarifications?: string[];
+  userLat?: number | null;
+  userLng?: number | null;
 }
 
 export interface CreateVoiceQuoteInput {
@@ -26,6 +35,8 @@ export interface CreateVoiceQuoteInput {
   mimeType: string;
   shopSlug?: string;
   clarifications?: string[];
+  userLat?: number | null;
+  userLng?: number | null;
 }
 
 @Injectable()
@@ -33,6 +44,7 @@ export class QuotesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly geminiService: GeminiService,
+    private readonly mailService: MailService,
   ) {}
 
   async createQuote(input: CreateQuoteInput, user: SafeUser | null) {
@@ -61,6 +73,17 @@ export class QuotesService {
       shop.products,
       input.clarifications,
     );
+
+    if (extracted.isGreeting && extracted.items.length === 0) {
+      return {
+        quote: null,
+        status: 'NEEDS_CLARIFICATION' as const,
+        message:
+          extracted.summaryMessage ||
+          'Hello! 👋 Welcome to WagaQuote AI. Type or speak the construction materials and quantities you need (in English or አማርኛ) and I will calculate your quote!',
+        examplePrompt: EXAMPLE_PROMPT,
+      };
+    }
 
     if (extracted.isNonsense || extracted.items.length === 0) {
       if (extracted.discountRequested) {
@@ -91,12 +114,20 @@ export class QuotesService {
         };
       }
 
+      // Smart auto-route: if the user asked a supplier search, top-10, comparison,
+      // or general shop question while in Build Quote mode, answer it seamlessly
+      // from the live database instead of failing with "no materials found".
+      const assistantResponse = await this.askShopAssistant(
+        trimmed,
+        undefined,
+        input.userLat,
+        input.userLng,
+      );
       return {
         quote: null,
-        status: 'NEEDS_CLARIFICATION' as const,
-        message:
-          'I could not find any construction materials in that message. Please try again with item names and quantities.',
-        examplePrompt: EXAMPLE_PROMPT,
+        status: 'READY' as const,
+        message: assistantResponse.answer,
+        assistantResponse,
       };
     }
 
@@ -168,6 +199,8 @@ export class QuotesService {
         request: transcript,
         shopSlug: input.shopSlug,
         clarifications: input.clarifications,
+        userLat: input.userLat,
+        userLng: input.userLng,
       },
       user,
     );
@@ -175,6 +208,438 @@ export class QuotesService {
       transcript,
       ...result,
     };
+  }
+
+  async askShopAssistant(
+    question: string,
+    shopSlug?: string,
+    userLat?: number | null,
+    userLng?: number | null,
+    history?: ConversationTurn[],
+  ) {
+    const trimmed = question.trim();
+    if (trimmed.length < 2) {
+      return {
+        onTopic: false,
+        mode: 'OFF_TOPIC' as const,
+        answer:
+          'Ask me about any construction material shop, product price, stock status, top suppliers near you, or comparison on WagaQuote (English or አማርኛ).',
+        comparison: [],
+      };
+    }
+
+    const hasUserCoords =
+      typeof userLat === 'number' &&
+      Number.isFinite(userLat) &&
+      typeof userLng === 'number' &&
+      Number.isFinite(userLng);
+
+    const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+      const toRad = (deg: number) => (deg * Math.PI) / 180;
+      const R = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return Math.round(R * c * 10) / 10;
+    };
+
+    const shops = await this.prisma.shop.findMany({
+      where: shopSlug ? { slug: shopSlug } : undefined,
+      include: {
+        products: { orderBy: { price: 'asc' } },
+        subscription: { include: { plan: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const snapshots = shops.map((s) => {
+      const distanceKm =
+        hasUserCoords &&
+        typeof s.latitude === 'number' &&
+        typeof s.longitude === 'number'
+          ? haversineKm(userLat!, userLng!, s.latitude, s.longitude)
+          : null;
+
+      return {
+        slug: s.slug,
+        name: s.name,
+        nameAm: s.nameAm,
+        logoUrl: s.logoUrl,
+        shopPhotoUrl: s.photoUrls?.[0] ?? null,
+        planTier: s.subscription?.plan.tier ?? 'STARTER',
+        location: s.location,
+        address: s.address,
+        latitude: s.latitude,
+        longitude: s.longitude,
+        distanceKm,
+        description: s.description,
+        deliveryFee: s.deliveryFee,
+        products: s.products.map((p) => ({
+          nameEn: p.nameEn,
+          nameAm: p.nameAm,
+          aliases: p.aliases,
+          unit: p.unit,
+          unitAm: p.unitAm,
+          price: p.price,
+          stockQty: p.stockQty,
+          inStock: p.inStock,
+          photoUrl: p.photoUrl ?? p.photoUrls?.[0] ?? null,
+          priceUpdatedAt: p.priceUpdatedAt.toISOString(),
+        })),
+      };
+    });
+
+    const aiResult = await this.geminiService.answerShopQuestion(
+      trimmed,
+      snapshots,
+      history,
+    );
+
+    // Enforce numeric budget caps deterministically (e.g. "less than 1200", "under 1500", "below 2000", "< 1200").
+    const budgetMatch = trimmed.match(
+      /(?:less\s+than|under|below|max|maximum|<=|<)\s*(\d[\d,]*(?:\.\d+)?)/i,
+    );
+    const maxBudget = budgetMatch
+      ? Number(budgetMatch[1].replace(/,/g, ''))
+      : null;
+    const isInclusiveBudget = Boolean(
+      budgetMatch && /<=|max|maximum/i.test(budgetMatch[0]),
+    );
+
+    // Enrich AI comparison rows with exact verified DB fields (logo, photo, coords, delivery fee, distance, verified price).
+    const enrichedRaw = aiResult.comparison
+      .map((row) => {
+        const shop =
+          snapshots.find((s) => row.shopSlug && s.slug === row.shopSlug) ??
+          snapshots.find(
+            (s) => s.name.toLowerCase() === row.shopName.toLowerCase(),
+          );
+        if (!shop) return row;
+
+        const matchedProduct =
+          shop.products.find(
+            (p) =>
+              p.nameEn.toLowerCase() === row.productName.toLowerCase() &&
+              p.unit.toLowerCase() === row.unit.toLowerCase(),
+          ) ??
+          shop.products.find(
+            (p) => p.nameEn.toLowerCase() === row.productName.toLowerCase(),
+          ) ??
+          shop.products.find((p) =>
+            row.productName.toLowerCase().includes(p.nameEn.toLowerCase()),
+          );
+
+        return {
+          ...row,
+          shopSlug: shop.slug,
+          logoUrl: shop.logoUrl,
+          shopPhotoUrl: shop.shopPhotoUrl ?? null,
+          productImageUrl:
+            matchedProduct?.photoUrl ?? shop.shopPhotoUrl ?? null,
+          planTier: shop.planTier,
+          priceEtb: matchedProduct ? matchedProduct.price : row.priceEtb,
+          inStock: matchedProduct ? matchedProduct.inStock : row.inStock,
+          stockQty: matchedProduct ? matchedProduct.stockQty : row.stockQty,
+          location: shop.location,
+          address: shop.address,
+          latitude: shop.latitude,
+          longitude: shop.longitude,
+          deliveryFeeEtb: shop.deliveryFee,
+          deliveryFeeLabel:
+            shop.deliveryFee === null
+              ? 'Unknown (Owner confirms)'
+              : `${shop.deliveryFee.toLocaleString('en-US')} ETB`,
+          distanceKm: shop.distanceKm,
+        };
+      })
+      .filter((row) =>
+        maxBudget !== null && Number.isFinite(maxBudget)
+          ? isInclusiveBudget
+            ? row.priceEtb <= maxBudget
+            : row.priceEtb < maxBudget
+          : true,
+      )
+      .slice(0, 10);
+
+    let budgetNotice: string | null = null;
+    if (
+      maxBudget !== null &&
+      Number.isFinite(maxBudget) &&
+      aiResult.comparison.length > 0 &&
+      enrichedRaw.length === 0
+    ) {
+      budgetNotice = `No items in the database matched your budget cap (${isInclusiveBudget ? '<=' : '<'} ${maxBudget.toLocaleString('en-US')} ETB). Try increasing your budget or asking for the cheapest available option.`;
+    }
+
+    // Deterministic price insight calculations (AI never does math).
+    const prices = enrichedRaw.map((r) => r.priceEtb).filter((n) => Number.isFinite(n) && n > 0);
+    const lowestPriceEtb = prices.length > 0 ? Math.min(...prices) : 0;
+    const highestPriceEtb = prices.length > 0 ? Math.max(...prices) : 0;
+
+    const enrichedComparison = enrichedRaw.map((row) => ({
+      ...row,
+      deltaFromLowestEtb:
+        lowestPriceEtb > 0 ? Math.max(0, Math.round(row.priceEtb - lowestPriceEtb)) : 0,
+      isCheapest: lowestPriceEtb > 0 && row.priceEtb === lowestPriceEtb,
+    }));
+
+    let priceInsight: PriceInsightSummary | null = null;
+    if (enrichedComparison.length >= 2 && lowestPriceEtb > 0) {
+      const avg = Math.round(prices.reduce((a, b) => a + b, 0) / prices.length);
+      const bestRow =
+        enrichedComparison.find((r) => r.inStock && r.priceEtb === lowestPriceEtb) ??
+        enrichedComparison.find((r) => r.priceEtb === lowestPriceEtb) ??
+        null;
+      const withDelivery = enrichedComparison.filter(
+        (r) => typeof r.deliveryFeeEtb === 'number',
+      );
+      const cheapestDelivery =
+        withDelivery.length > 0
+          ? [...withDelivery].sort((a, b) => a.deliveryFeeEtb! - b.deliveryFeeEtb!)[0]
+          : null;
+
+      priceInsight = {
+        lowestPriceEtb,
+        highestPriceEtb,
+        averagePriceEtb: avg,
+        potentialSavingsEtb: Math.max(0, highestPriceEtb - lowestPriceEtb),
+        inStockCount: enrichedComparison.filter((r) => r.inStock).length,
+        totalMatches: enrichedComparison.length,
+        bestValueShop: bestRow?.shopName ?? null,
+        bestValueProduct: bestRow?.productName ?? null,
+        lowestDeliveryEtb: cheapestDelivery?.deliveryFeeEtb ?? null,
+        lowestDeliveryShop: cheapestDelivery?.shopName ?? null,
+      };
+    }
+
+    // Deterministic project estimate calculation (zero AI math).
+    let projectEstimate: ProjectEstimateSummary | null = null;
+    if (aiResult.estimateRequests && aiResult.estimateRequests.length > 0) {
+      const lines: ProjectEstimateLine[] = [];
+      for (const req of aiResult.estimateRequests) {
+        const preferredShop =
+          (req.shopSlug
+            ? snapshots.find((s) => s.slug === req.shopSlug)
+            : undefined) ??
+          (req.shopName
+            ? snapshots.find(
+                (s) => s.name.toLowerCase() === req.shopName!.toLowerCase(),
+              )
+            : undefined);
+
+        const searchShops = preferredShop ? [preferredShop, ...snapshots.filter((s) => s.slug !== preferredShop.slug)] : snapshots;
+        let matchedShop: (typeof snapshots)[number] | null = null;
+        let matchedProd: (typeof snapshots)[number]['products'][number] | null = null;
+
+        for (const s of searchShops) {
+          const p =
+            s.products.find(
+              (prod) =>
+                prod.nameEn.toLowerCase() === req.productName.toLowerCase() &&
+                (!req.unit || prod.unit.toLowerCase() === req.unit.toLowerCase()),
+            ) ??
+            s.products.find(
+              (prod) =>
+                prod.nameEn.toLowerCase().includes(req.productName.toLowerCase()) ||
+                req.productName.toLowerCase().includes(prod.nameEn.toLowerCase()),
+            );
+          if (p) {
+            matchedShop = s;
+            matchedProd = p;
+            break;
+          }
+        }
+
+        if (matchedShop && matchedProd) {
+          const qty = Math.max(1, Math.round(req.quantity));
+          lines.push({
+            productName: matchedProd.nameEn,
+            unit: matchedProd.unit,
+            quantity: qty,
+            unitPriceEtb: matchedProd.price,
+            lineTotalEtb: matchedProd.price * qty,
+            shopName: matchedShop.name,
+            shopSlug: matchedShop.slug,
+            inStock: matchedProd.inStock,
+            stockQty: matchedProd.stockQty,
+            productImageUrl: matchedProd.photoUrl ?? matchedShop.shopPhotoUrl ?? null,
+          });
+        }
+      }
+
+      if (lines.length > 0) {
+        const subtotalEtb = lines.reduce((sum, l) => sum + l.lineTotalEtb, 0);
+        const uniqueSlugs = Array.from(new Set(lines.map((l) => l.shopSlug)));
+        const singleShop =
+          uniqueSlugs.length === 1
+            ? snapshots.find((s) => s.slug === uniqueSlugs[0]) ?? null
+            : null;
+        const deliveryFeeEtb = singleShop ? singleShop.deliveryFee : null;
+        const deliveryFeeLabel =
+          uniqueSlugs.length > 1
+            ? 'Multiple shops (confirmed per shop)'
+            : deliveryFeeEtb === null
+              ? 'Unknown (Owner confirms)'
+              : `${deliveryFeeEtb.toLocaleString('en-US')} ETB`;
+        const totalEtb =
+          deliveryFeeEtb !== null ? subtotalEtb + deliveryFeeEtb : null;
+
+        projectEstimate = {
+          lines,
+          subtotalEtb,
+          deliveryFeeEtb,
+          deliveryFeeLabel,
+          totalEtb,
+          currency: 'ETB',
+          note:
+            totalEtb === null
+              ? 'Calculated strictly from live database unit prices. Delivery fee is confirmed by the shop owner.'
+              : 'Calculated strictly from live database unit prices including flat delivery fee.',
+        };
+      }
+    }
+
+    const followUpSuggestions =
+      aiResult.followUpSuggestions && aiResult.followUpSuggestions.length > 0
+        ? aiResult.followUpSuggestions
+        : enrichedComparison.length > 0
+          ? [
+              'Which of those has the lowest delivery fee?',
+              'Estimate cost for 50 bags of the cheapest option',
+              'Show only in-stock suppliers near me',
+            ]
+          : [
+              'Top 10 cement suppliers near me',
+              'Compare rebar 12mm prices across shops',
+              'Cheapest Dangote OPC cement 50 kg bag',
+            ];
+
+      const deliveredTotals = enrichedComparison
+        .map((r) => {
+          const qtyMatch = trimmed.match(
+            /\b(\d{1,5})\s*(?:bags?|pcs?|pieces?|bars?|sheets?|quintals?|kuntals?|m3|m³|gallons?|kg|ከረጢት|ጆንያ|ኩንታል|ፍሬ)\b/i,
+          );
+          const qty = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : 1;
+          const total =
+            typeof r.deliveryFeeEtb === 'number'
+              ? Math.round(r.priceEtb * qty + r.deliveryFeeEtb)
+              : null;
+          return { qty, total };
+        });
+
+      const validDelivered = deliveredTotals
+        .map((d, idx) => ({ idx, total: d.total, qty: d.qty }))
+        .filter((d): d is { idx: number; total: number; qty: number } => d.total !== null);
+      const bestDelivered =
+        validDelivered.length > 0
+          ? [...validDelivered].sort((a, b) => a.total - b.total)[0]
+          : null;
+
+      const withDistance = enrichedComparison.filter(
+        (r) => typeof r.distanceKm === 'number',
+      );
+      const closestRow =
+        withDistance.length > 0
+          ? [...withDistance].sort((a, b) => a.distanceKm! - b.distanceKm!)[0]
+          : null;
+
+      const finalComparison = enrichedComparison.map((row, idx) => ({
+        ...row,
+        estimatedDeliveredTotalEtb: deliveredTotals[idx]?.total ?? null,
+        isBestDelivered: Boolean(bestDelivered && bestDelivered.idx === idx),
+      }));
+
+      const uniqueShopNames = new Set(finalComparison.map((r) => r.shopName));
+      const comparisonWinner =
+        uniqueShopNames.size >= 2
+          ? {
+              bestPriceShop: priceInsight?.bestValueShop ?? null,
+              bestPriceEtb: priceInsight?.lowestPriceEtb ?? null,
+              bestDeliveryShop: priceInsight?.lowestDeliveryShop ?? null,
+              bestDeliveryEtb: priceInsight?.lowestDeliveryEtb ?? null,
+              closestShop: closestRow?.shopName ?? null,
+              closestDistanceKm: closestRow?.distanceKm ?? null,
+              bestDeliveredShop: bestDelivered
+                ? finalComparison[bestDelivered.idx]?.shopName ?? null
+                : null,
+              bestDeliveredTotalEtb: bestDelivered?.total ?? null,
+              estimatedQuantity: deliveredTotals[0]?.qty ?? null,
+            }
+          : null;
+
+      return {
+        ...aiResult,
+        comparison: finalComparison,
+        priceInsight,
+        comparisonWinner,
+        projectEstimate,
+        budgetNotice,
+        followUpSuggestions,
+        buyerLocationUsed: hasUserCoords,
+      };
+  }
+
+  async broadcastQuoteVoice(
+    input: { audioBase64: string; mimeType: string; buyerEmail?: string },
+    user: SafeUser | null,
+  ) {
+    const transcript = await this.geminiService.transcribeAudio(
+      input.audioBase64,
+      input.mimeType,
+    );
+    const broadcast = await this.broadcastQuote(
+      { request: transcript, buyerEmail: input.buyerEmail },
+      user,
+    );
+    return { transcript, ...broadcast };
+  }
+
+  async extractFromMaterialImage(
+    input: {
+      imageBase64: string;
+      mimeType: string;
+      autoBroadcast?: boolean;
+      buyerEmail?: string;
+    },
+    user: SafeUser | null,
+  ) {
+    const extractedText = await this.geminiService.extractTextFromMaterialImage(
+      input.imageBase64,
+      input.mimeType,
+    );
+    if (input.autoBroadcast) {
+      const broadcast = await this.broadcastQuote(
+        { request: extractedText, buyerEmail: input.buyerEmail },
+        user,
+      );
+      return { extractedText, broadcast };
+    }
+    return { extractedText, broadcast: null };
+  }
+
+  async askShopAssistantVoice(input: {
+    audioBase64: string;
+    mimeType: string;
+    shopSlug?: string;
+    userLat?: number | null;
+    userLng?: number | null;
+    history?: ConversationTurn[];
+  }) {
+    const transcript = await this.geminiService.transcribeAudio(
+      input.audioBase64,
+      input.mimeType,
+    );
+    const result = await this.askShopAssistant(
+      transcript,
+      input.shopSlug,
+      input.userLat,
+      input.userLng,
+      input.history,
+    );
+    return { transcript, ...result };
   }
 
   async getMyQuotes(user: SafeUser) {
@@ -244,5 +709,235 @@ export class QuotesService {
         notes: [...quote.notes, `Owner reply: ${ownerNote.trim()}`],
       },
     });
+  }
+
+  async broadcastQuote(
+    input: {
+      request: string;
+      buyerEmail?: string;
+    },
+    user: SafeUser | null,
+  ) {
+    const rawRequest = input.request.trim();
+    if (!rawRequest) {
+      throw new BadRequestException(
+        'Please describe the construction materials you want quoted.',
+      );
+    }
+
+    // Handle short greetings warmly instead of throwing a length validation error.
+    if (
+      /^(hi+|hii+|hey+|hello+|helo+|selam|salam|slam|ሰላም|good\s+(morning|afternoon|evening))[\s!?.]*$/i.test(
+        rawRequest,
+      )
+    ) {
+      return {
+        sentCount: 0,
+        locationFilter: null,
+        originalRequest: rawRequest,
+        correctedRequest: rawRequest,
+        buyerEmail: null,
+        message:
+          'Selam! I am WagaQuote AI. List the construction materials and quantities you need (e.g. "20 bags Dangote cement, 10 pcs rebar 12mm in Kality") and I will fix any typos, check real supplier prices, and send your quote directly to registered shops.',
+        shops: [],
+      };
+    }
+
+    const emailCandidate = (input.buyerEmail?.trim() || user?.email || '').toLowerCase();
+    const buyerEmail =
+      emailCandidate && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailCandidate)
+        ? emailCandidate
+        : null;
+
+    const allShops = await this.prisma.shop.findMany({
+      include: {
+        owner: { select: { email: true, name: true } },
+        products: true,
+        subscription: { include: { plan: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (allShops.length === 0) {
+      throw new NotFoundException('No registered shops are available yet.');
+    }
+
+    const knownLocations = Array.from(
+      new Set(
+        allShops
+          .map((s) => (s.location ?? '').split(',')[0].trim())
+          .filter(Boolean),
+      ),
+    );
+
+    const parsed = await this.geminiService.parseAndCorrectQuoteBroadcast(
+      rawRequest,
+      knownLocations,
+    );
+
+    if (!parsed.isValidQuote) {
+      throw new BadRequestException(
+        parsed.reason ||
+          'Please enter a construction material quote request (e.g. "20 bags Dangote cement, 10 pcs rebar 12mm in Kality").',
+      );
+    }
+
+    const filterLower = parsed.locationFilter?.toLowerCase() ?? null;
+    const targetShops = filterLower
+      ? allShops.filter((s) => {
+          const hay = `${s.location ?? ''} ${s.address ?? ''} ${s.name}`.toLowerCase();
+          return hay.includes(filterLower);
+        })
+      : allShops;
+
+    if (targetShops.length === 0) {
+      return {
+        sentCount: 0,
+        locationFilter: parsed.locationFilter,
+        originalRequest: rawRequest,
+        correctedRequest: parsed.correctedRequest,
+        buyerEmail,
+        message: `No registered shops were found in "${parsed.locationFilter}". Try removing the area name to send to all ${allShops.length} shops.`,
+        shops: [],
+      };
+    }
+
+    const validUntil = new Date(
+      Date.now() + QUOTE_VALIDITY_HOURS * 60 * 60 * 1000,
+    );
+
+    const contacted: Array<{
+      id: string;
+      slug: string;
+      name: string;
+      location: string | null;
+      address: string | null;
+      logoUrl: string | null;
+      contactEmail: string | null;
+      latitude: number | null;
+      longitude: number | null;
+      planTier: string;
+      quoteId: string;
+    }> = [];
+
+    for (const shop of targetShops) {
+      const created = await this.prisma.quote.create({
+        data: {
+          shopId: shop.id,
+          userId: user?.id ?? null,
+          rawRequest: parsed.correctedRequest,
+          correctedRequest: parsed.correctedRequest,
+          buyerEmail,
+          itemsJson: [] as unknown as Prisma.InputJsonValue,
+          subtotal: 0,
+          deliveryFee: shop.deliveryFee,
+          total: null,
+          validUntil,
+          status: 'READY',
+          notes: [
+            parsed.locationFilter
+              ? `Sent to registered shops in ${parsed.locationFilter}.`
+              : 'Sent to all registered shops on WagaQuote.',
+            ...(buyerEmail
+              ? [`Buyer reply email: ${buyerEmail}`]
+              : ['No buyer reply email was provided.']),
+          ],
+        },
+      });
+
+      contacted.push({
+        id: shop.id,
+        slug: shop.slug,
+        name: shop.name,
+        location: shop.location,
+        address: shop.address,
+        logoUrl: shop.logoUrl,
+        contactEmail: shop.owner?.email ?? null,
+        latitude: shop.latitude,
+        longitude: shop.longitude,
+        planTier: shop.subscription?.plan.tier ?? 'STARTER',
+        quoteId: created.id,
+      });
+    }
+
+    const areaText = parsed.locationFilter
+      ? ` in ${parsed.locationFilter}`
+      : ' across all areas';
+
+    return {
+      sentCount: contacted.length,
+      locationFilter: parsed.locationFilter,
+      originalRequest: rawRequest,
+      correctedRequest: parsed.correctedRequest,
+      buyerEmail,
+      message: `I have sent your corrected quote to ${contacted.length} ${contacted.length === 1 ? 'shop' : 'shops'}${areaText}.`,
+      shops: contacted,
+    };
+  }
+
+  async replyToQuoteByEmail(
+    actor: SafeUser,
+    quoteId: string,
+    replyMessage: string,
+  ) {
+    const cleanReply = replyMessage.trim();
+    if (cleanReply.length < 2) {
+      throw new BadRequestException('Please write a reply message before sending.');
+    }
+
+    const quote = await this.prisma.quote.findUnique({
+      where: { id: quoteId },
+      include: {
+        shop: {
+          include: { owner: { select: { email: true } } },
+        },
+        user: { select: { email: true } },
+      },
+    });
+    if (!quote) {
+      throw new NotFoundException('Quote not found.');
+    }
+
+    const ownsShop =
+      actor.role === 'ADMIN' ||
+      actor.shopId === quote.shopId ||
+      quote.shop.ownerId === actor.id;
+    if (!ownsShop) {
+      throw new ForbiddenException(
+        'You can only reply to quotes belonging to your own shop.',
+      );
+    }
+
+    const recipientEmail = quote.buyerEmail || quote.user?.email || null;
+    if (!recipientEmail) {
+      throw new BadRequestException(
+        'This quote has no buyer email address attached, so an email reply cannot be sent.',
+      );
+    }
+
+    const deliveryMode = await this.mailService.sendQuoteReplyEmail({
+      toEmail: recipientEmail,
+      shopName: quote.shop.name,
+      shopLocation: quote.shop.location,
+      shopContactEmail: quote.shop.owner?.email ?? null,
+      originalQuote: quote.correctedRequest || quote.rawRequest,
+      replyMessage: cleanReply,
+      subtotalEtb: quote.subtotal > 0 ? quote.subtotal : undefined,
+    });
+
+    const updated = await this.prisma.quote.update({
+      where: { id: quoteId },
+      data: {
+        ownerNote: cleanReply,
+        status: 'REPLIED',
+        notes: [...quote.notes, `Email reply sent to ${recipientEmail}: ${cleanReply}`],
+      },
+    });
+
+    return {
+      quote: updated,
+      sentTo: recipientEmail,
+      deliveryMode,
+    };
   }
 }
