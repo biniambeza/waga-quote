@@ -25,18 +25,23 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/order" className="transition-colors hover:text-brand-amber">
-                  Track Order Code
-                </Link>
-              </li>
-              <li>
-                <Link href="/#materials" className="transition-colors hover:text-brand-amber">
-                  Sample Price List
+                <Link href="/#about" className="transition-colors hover:text-brand-amber">
+                  About
                 </Link>
               </li>
               <li>
                 <Link href="/#how-it-works" className="transition-colors hover:text-brand-amber">
-                  AI Pipeline
+                  How It Works
+                </Link>
+              </li>
+              <li>
+                <Link href="/#pricing" className="transition-colors hover:text-brand-amber">
+                  Pricing Plans
+                </Link>
+              </li>
+              <li>
+                <Link href="/#faq" className="transition-colors hover:text-brand-amber">
+                  FAQ
                 </Link>
               </li>
             </ul>

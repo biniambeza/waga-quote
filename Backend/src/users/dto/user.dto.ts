@@ -18,11 +18,23 @@ export interface ResendOtpInput {
   email: string;
 }
 
-export interface UpgradeToShopInput {
+const PLAN_TIERS = ['STARTER', 'PRO', 'ENTERPRISE'] as const;
+export type PlanTierInput = (typeof PLAN_TIERS)[number];
+
+export interface ShopOnboardingFields {
   shopName: string;
   shopNameAm?: string;
+  description?: string;
   location: string;
+  address?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  logoUrl?: string | null;
+  photoUrls?: string[];
+  planTier?: PlanTierInput;
 }
+
+export interface UpgradeToShopInput extends ShopOnboardingFields {}
 
 export interface RegisterInput {
   email: string;
@@ -31,13 +43,10 @@ export interface RegisterInput {
   role: SelfRegisterRole;
 }
 
-export interface RegisterShopInput {
+export interface RegisterShopInput extends ShopOnboardingFields {
   email: string;
   name: string;
   password: string;
-  shopName: string;
-  shopNameAm?: string;
-  location: string;
 }
 
 export interface LoginInput {
@@ -214,13 +223,89 @@ export function parseRegisterInput(body: unknown): RegisterInput {
   };
 }
 
-export function parseUpgradeToShopInput(body: unknown): UpgradeToShopInput {
-  const obj = asRecord(body);
+function parseImageUrl(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string') {
+    throw new BadRequestException(`${field} must be a string.`);
+  }
+  const trimmed = value.trim();
+  const isAllowed =
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/png;base64,') ||
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/webp;base64,');
+  if (!isAllowed) {
+    throw new BadRequestException(
+      `${field} must be a valid http(s) URL or PNG/JPEG/WEBP image.`,
+    );
+  }
+  if (trimmed.length > 3_500_000) {
+    throw new BadRequestException(`${field} image is too large (max ~2.5 MB).`);
+  }
+  return trimmed;
+}
+
+function parseCoordinate(
+  value: unknown,
+  field: string,
+  min: number,
+  max: number,
+): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    throw new BadRequestException(`${field} must be between ${min} and ${max}.`);
+  }
+  return num;
+}
+
+function parseShopOnboardingFields(obj: Record<string, unknown>): ShopOnboardingFields {
+  let photoUrls: string[] | undefined;
+  if (obj.photoUrls !== undefined) {
+    if (!Array.isArray(obj.photoUrls)) {
+      throw new BadRequestException('photoUrls must be an array.');
+    }
+    if (obj.photoUrls.length > 5) {
+      throw new BadRequestException('You can upload up to 5 shop photos.');
+    }
+    photoUrls = obj.photoUrls
+      .map((item, idx) => parseImageUrl(item, `photoUrls[${idx}]`))
+      .filter((u): u is string => typeof u === 'string' && u.length > 0);
+  }
+
+  let planTier: PlanTierInput | undefined;
+  if (obj.planTier !== undefined) {
+    if (
+      typeof obj.planTier !== 'string' ||
+      !PLAN_TIERS.includes(obj.planTier.trim().toUpperCase() as PlanTierInput)
+    ) {
+      throw new BadRequestException(
+        `planTier must be one of: ${PLAN_TIERS.join(', ')}.`,
+      );
+    }
+    planTier = obj.planTier.trim().toUpperCase() as PlanTierInput;
+  }
+
   return {
     shopName: requiredString(obj, 'shopName', 2, 120),
     shopNameAm: optionalString(obj, 'shopNameAm', 120),
+    description: optionalString(obj, 'description', 600),
     location: requiredString(obj, 'location', 2, 180),
+    address: optionalString(obj, 'address', 240),
+    latitude: parseCoordinate(obj.latitude, 'latitude', -90, 90),
+    longitude: parseCoordinate(obj.longitude, 'longitude', -180, 180),
+    logoUrl: parseImageUrl(obj.logoUrl, 'logoUrl'),
+    photoUrls,
+    planTier,
   };
+}
+
+export function parseUpgradeToShopInput(body: unknown): UpgradeToShopInput {
+  const obj = asRecord(body);
+  return parseShopOnboardingFields(obj);
 }
 
 export function parseRegisterShopInput(body: unknown): RegisterShopInput {
@@ -229,9 +314,7 @@ export function parseRegisterShopInput(body: unknown): RegisterShopInput {
     email: normalizeEmail(obj),
     name: requiredString(obj, 'name', 2, 120),
     password: validateStrongPassword(obj, 'password'),
-    shopName: requiredString(obj, 'shopName', 2, 120),
-    shopNameAm: optionalString(obj, 'shopNameAm', 120),
-    location: requiredString(obj, 'location', 2, 180),
+    ...parseShopOnboardingFields(obj),
   };
 }
 

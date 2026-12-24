@@ -6,6 +6,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { OtpDeliveryMode } from '../../mail/mail.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type {
@@ -30,6 +31,17 @@ function slugifyShopName(name: string): string {
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-');
   return base || 'shop';
+}
+
+function generateShopUsername(slug: string): string {
+  const prefix = slug.replace(/[^a-z0-9]/g, '').slice(0, 8) || 'shop';
+  const suffix = randomInt(1000, 10000);
+  return `${prefix}-${suffix}`;
+}
+
+function generateShopPassword(): string {
+  const raw = randomBytes(6).toString('base64url').replace(/[^a-zA-Z0-9]/g, 'A');
+  return `Wq${raw.slice(0, 6)}9!`;
 }
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -57,6 +69,10 @@ export interface RegisterPendingResponse {
     deliveryFee: number | null;
     deliveryNote: string | null;
     createdAt: Date;
+  };
+  shopCredentials?: {
+    username: string;
+    password: string;
   };
 }
 
@@ -131,6 +147,9 @@ export class AuthService {
 
     const baseSlug = slugifyShopName(input.shopName);
     const passwordHash = await this.passwordService.hash(input.password);
+    const loginUsername = generateShopUsername(baseSlug);
+    const loginPasswordPlain = generateShopPassword();
+    const loginPasswordHash = await this.passwordService.hash(loginPasswordPlain);
 
     const existingSlug = await this.prisma.shop.findUnique({
       where: { slug: baseSlug },
@@ -141,21 +160,56 @@ export class AuthService {
       : baseSlug;
 
     let shop;
+    let userRecord;
+    let requiresPayment = false;
     try {
-      shop = await this.prisma.$transaction(async (tx) => {
+      const txResult = await this.prisma.$transaction(async (tx) => {
         const createdShop = await tx.shop.create({
           data: {
             slug,
             name: input.shopName,
             nameAm: input.shopNameAm ?? null,
+            description: input.description ?? null,
             location: input.location,
+            address: input.address ?? null,
+            latitude: input.latitude ?? null,
+            longitude: input.longitude ?? null,
+            logoUrl: input.logoUrl ?? null,
+            photoUrls: input.photoUrls ?? [],
+            loginUsername,
+            loginPasswordHash,
+            mustChangeShopPassword: true,
             deliveryFee: null,
             deliveryNote:
               'Delivery fee is confirmed by the shop owner based on distance.',
           },
         });
 
-        await tx.user.create({
+        const selectedTier = input.planTier ?? 'STARTER';
+        const plan = await tx.subscriptionPlan.findUnique({
+          where: { tier: selectedTier },
+        });
+        const isPaid = (plan?.priceMonthly ?? 0) > 0;
+
+        if (plan) {
+          const now = new Date();
+          await tx.shopSubscription.create({
+            data: {
+              shopId: createdShop.id,
+              planId: plan.id,
+              status: isPaid ? 'PENDING_PAYMENT' : 'ACTIVE',
+              startsAt: isPaid ? null : now,
+              endsAt: isPaid
+                ? null
+                : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+              paymentRef: isPaid
+                ? `PENDING-${selectedTier}-${Date.now()}`
+                : `STARTER-FREE-${Date.now()}`,
+            },
+          });
+        }
+
+        const createdUser = await tx.user.create({
           data: {
             email: input.email,
             name: input.name,
@@ -167,8 +221,16 @@ export class AuthService {
           select: { id: true },
         });
 
-        return createdShop;
+        await tx.shop.update({
+          where: { id: createdShop.id },
+          data: { ownerId: createdUser.id },
+        });
+
+        return { createdShop, createdUser, isPaid };
       });
+      shop = txResult.createdShop;
+      userRecord = txResult.createdUser;
+      requiresPayment = txResult.isPaid;
     } catch (error) {
       if (isUniqueConstraintError(error)) {
         throw new ConflictException(
@@ -178,11 +240,34 @@ export class AuthService {
       throw error;
     }
 
+    if (requiresPayment) {
+      return {
+        requiresVerification: true,
+        requiresPayment: true,
+        userId: userRecord.id,
+        planTier: input.planTier ?? 'PRO',
+        email: input.email,
+        shop,
+        shopCredentials: {
+          username: loginUsername,
+          password: loginPasswordPlain,
+        },
+        deliveryMode: 'console',
+        expiresInSeconds: 600,
+        cooldownSeconds: 60,
+        message: 'Proceed to Chapa checkout to activate your subscription.',
+      } as RegisterPendingResponse;
+    }
+
     const otpMeta = await this.otpService.issueRegisterOtp(input.email);
     return {
       requiresVerification: true,
       email: input.email,
       shop,
+      shopCredentials: {
+        username: loginUsername,
+        password: loginPasswordPlain,
+      },
       ...otpMeta,
       message:
         otpMeta.deliveryMode === 'resend'
@@ -270,6 +355,12 @@ export class AuthService {
       deliveryNote: string | null;
       createdAt: Date;
     };
+    requiresPayment: boolean;
+    planTier: string;
+    shopCredentials?: {
+      username: string;
+      password: string;
+    };
     accessToken: string;
     expiresIn: number;
   }> {
@@ -280,13 +371,31 @@ export class AuthService {
     if (!existing) {
       throw new NotFoundException('User not found.');
     }
-    if (existing.shopId || existing.role === 'SHOP_OWNER') {
+
+    const existingShopsCount = await this.prisma.shop.count({
+      where: {
+        OR: [
+          { ownerId: userId },
+          ...(existing.shopId ? [{ id: existing.shopId }] : []),
+        ],
+      },
+    });
+    const isAdditionalShop = existingShopsCount >= 1;
+
+    const selectedTier =
+      input.planTier ?? (isAdditionalShop ? 'PRO' : 'STARTER');
+
+    if (isAdditionalShop && selectedTier === 'STARTER') {
       throw new BadRequestException(
-        'This account already has a shop dashboard.',
+        'Additional shops require a paid package (PRO or ENTERPRISE) with Chapa payment. The free Starter plan is limited to 1 shop per account.',
       );
     }
 
     const baseSlug = slugifyShopName(input.shopName);
+    const loginUsername = generateShopUsername(baseSlug);
+    const loginPasswordPlain = generateShopPassword();
+    const loginPasswordHash = await this.passwordService.hash(loginPasswordPlain);
+
     const existingSlug = await this.prisma.shop.findUnique({
       where: { slug: baseSlug },
       select: { id: true },
@@ -301,30 +410,122 @@ export class AuthService {
           slug,
           name: input.shopName,
           nameAm: input.shopNameAm ?? null,
+          description: input.description ?? null,
           location: input.location,
+          address: input.address ?? null,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          logoUrl: input.logoUrl ?? null,
+          photoUrls: input.photoUrls ?? [],
+          loginUsername,
+          loginPasswordHash,
+          mustChangeShopPassword: true,
+          ownerId: userId,
           deliveryFee: null,
           deliveryNote:
             'Delivery fee is confirmed by the shop owner based on distance.',
         },
       });
 
+      const plan = await tx.subscriptionPlan.findUnique({
+        where: { tier: selectedTier },
+      });
+      if (plan) {
+        const now = new Date();
+        await tx.shopSubscription.create({
+          data: {
+            shopId: shop.id,
+            planId: plan.id,
+            status: plan.priceMonthly === 0 ? 'ACTIVE' : 'PENDING_PAYMENT',
+            startsAt: plan.priceMonthly === 0 ? now : null,
+            endsAt:
+              plan.priceMonthly === 0
+                ? new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+                : null,
+            paymentRef:
+              plan.priceMonthly === 0
+                ? `STARTER-FREE-${Date.now()}`
+                : `PENDING-${selectedTier}-${Date.now()}`,
+          },
+        });
+      }
+
       const user = (await tx.user.update({
         where: { id: userId },
         data: {
           role: existing.role === 'ADMIN' ? 'ADMIN' : 'SHOP_OWNER',
-          shopId: shop.id,
+          shopId: existing.shopId ?? shop.id,
         },
         select: SAFE_USER_SELECT,
       })) as SafeUser;
 
-      return { shop, user };
+      return { shop, user, requiresPayment: (plan?.priceMonthly ?? 0) > 0 };
     });
 
     const tokens = this.tokenService.signAccessToken(
       result.user.id,
       result.user.role,
     );
-    return { ...result, ...tokens };
+    return {
+      shop: result.shop,
+      user: result.user,
+      shopCredentials: {
+        username: loginUsername,
+        password: loginPasswordPlain,
+      },
+      requiresPayment: result.requiresPayment,
+      planTier: selectedTier,
+      ...tokens,
+    };
+  }
+
+  async shopLogin(username: string, password: string, actor: SafeUser) {
+    const normalized = username.trim().toLowerCase();
+    const shop = await this.prisma.shop.findUnique({
+      where: { loginUsername: normalized },
+      include: { owner: { select: SAFE_USER_SELECT } },
+    });
+
+    const valid = await this.passwordService.verify(
+      password,
+      shop?.loginPasswordHash,
+    );
+
+    if (!shop || !valid) {
+      throw new UnauthorizedException('Invalid shop username or password.');
+    }
+
+    if (
+      actor.role !== 'ADMIN' &&
+      shop.ownerId !== actor.id &&
+      actor.shopId !== shop.id
+    ) {
+      throw new ForbiddenException(
+        'This shop does not belong to your account. Sign in with the owner account that created it.',
+      );
+    }
+
+    if (!shop.owner || !shop.owner.isActive) {
+      throw new ForbiddenException(
+        'The owner account for this shop is inactive.',
+      );
+    }
+
+    const user = actor;
+    const tokens = this.tokenService.signAccessToken(user.id, user.role);
+
+    return {
+      user,
+      shop: {
+        id: shop.id,
+        slug: shop.slug,
+        name: shop.name,
+        location: shop.location,
+        loginUsername: shop.loginUsername,
+        mustChangeShopPassword: shop.mustChangeShopPassword,
+      },
+      ...tokens,
+    };
   }
 
   async login(input: LoginInput): Promise<{
@@ -370,6 +571,7 @@ export class AuthService {
       role: found.role,
       isActive: found.isActive,
       isEmailVerified: found.isEmailVerified,
+      mustChangePassword: found.mustChangePassword,
       shopId: found.shopId,
       createdAt: found.createdAt,
       updatedAt: found.updatedAt,
@@ -422,7 +624,7 @@ export class AuthService {
     const passwordHash = await this.passwordService.hash(input.newPassword);
     await this.prisma.user.update({
       where: { id: userId },
-      data: { passwordHash },
+      data: { passwordHash, mustChangePassword: false },
     });
 
     return { message: 'Password updated successfully.' };

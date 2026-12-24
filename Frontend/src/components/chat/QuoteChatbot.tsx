@@ -6,13 +6,16 @@ import { api, ApiError } from '@/lib/api';
 import { getStoredUser } from '@/lib/auth';
 import type {
   AuthUser,
+  BroadcastQuoteResponse,
   CreateQuoteResponse,
   DeliveryMethod,
   Order,
   PublicShopSummary,
   Quote,
+  ShopAssistantResponse,
 } from '@/lib/types';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { SuppliersMap } from '@/components/chat/SuppliersMap';
 import {
   ArrowRightIcon,
   ArrowUpIcon,
@@ -31,12 +34,16 @@ import {
   StoreIcon,
 } from '@/components/ui/Icons';
 
+type ChatMode = 'quote' | 'ask';
+
 interface ChatMessage {
   id: string;
   sender: 'user' | 'agent';
   text: string;
   isVoice?: boolean;
   response?: CreateQuoteResponse;
+  broadcastResponse?: BroadcastQuoteResponse;
+  assistantResponse?: ShopAssistantResponse;
   error?: { message: string; retryable: boolean; retryText?: string };
 }
 
@@ -46,26 +53,30 @@ interface StarterPrompt {
   tag: string;
 }
 
-const STARTER_PROMPTS: StarterPrompt[] = [
+const STARTER_PROMPTS: Array<StarterPrompt & { mode: ChatMode }> = [
   {
     title: 'Mixed material quote',
     prompt: '20 bags Dangote cement and 10 pcs rebar 12mm',
-    tag: 'English',
+    tag: 'Quote · EN',
+    mode: 'quote',
   },
   {
     title: 'በአማርኛ ይጠይቁ',
-    prompt: '20 ከረጢት ዳንጎቴ ሲሚንቶ እና 10 ባለ 12 ብረት',
-    tag: 'አማርኛ',
+    prompt: '20 ጆንያ ዳንጎቴ ሲሚንቶ እና 10 ባለ 12 ብረት',
+    tag: 'Quote · አማርኛ',
+    mode: 'quote',
   },
   {
-    title: 'Unit strictness check',
-    prompt: '10 quintal Dangote cement',
-    tag: 'Unit Rule',
+    title: 'Compare cement prices',
+    prompt: 'Compare Dangote vs Derba simnto prices across shops',
+    tag: 'Compare · AI',
+    mode: 'ask',
   },
   {
-    title: 'Discount escalation test',
-    prompt: 'Give me a discount on 50 blocks 20cm',
-    tag: 'Owner Rule',
+    title: 'Check stock & cheapest',
+    prompt: 'Which product is cheapest for rebr 12mm and is it in stock?',
+    tag: 'Analyze · AI',
+    mode: 'ask',
   },
 ];
 
@@ -408,12 +419,83 @@ function QuoteReceipt({
               </ul>
             )}
 
-            {quote.itemsJson.length > 0 && <OrderConfirmPanel quoteId={quote.id} />}
           </div>
         </div>
       )}
     </div>
   );
+}
+
+interface SavedChatThread {
+  id: string;
+  title: string;
+  mode: ChatMode;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+const CHAT_THREADS_STORAGE_KEY = 'waga-quote:chat-threads:v1';
+const MAX_SAVED_THREADS = 40;
+
+function readSavedThreads(): SavedChatThread[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CHAT_THREADS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (t): t is SavedChatThread =>
+        Boolean(
+          t &&
+            typeof t === 'object' &&
+            typeof (t as SavedChatThread).id === 'string' &&
+            Array.isArray((t as SavedChatThread).messages),
+        ),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedThreads(threads: SavedChatThread[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      CHAT_THREADS_STORAGE_KEY,
+      JSON.stringify(threads.slice(0, MAX_SAVED_THREADS)),
+    );
+  } catch {
+    // Ignore storage quota errors silently.
+  }
+}
+
+function deriveThreadTitle(msgs: ChatMessage[]): string {
+  const firstUser = msgs.find((m) => m.sender === 'user' && m.text.trim());
+  const base = firstUser ? firstUser.text.trim().replace(/\s+/g, ' ') : 'New chat';
+  return base.length > 42 ? `${base.slice(0, 42)}…` : base;
+}
+
+function groupThreadsByDate(threads: SavedChatThread[]) {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+
+  const groups: Array<{ label: string; items: SavedChatThread[] }> = [
+    { label: 'Today', items: [] },
+    { label: 'Yesterday', items: [] },
+    { label: 'Earlier', items: [] },
+  ];
+
+  for (const t of threads) {
+    const ts = new Date(t.updatedAt || t.createdAt).getTime();
+    if (ts >= startOfToday) groups[0].items.push(t);
+    else if (ts >= startOfYesterday) groups[1].items.push(t);
+    else groups[2].items.push(t);
+  }
+
+  return groups.filter((g) => g.items.length > 0);
 }
 
 export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) {
@@ -423,26 +505,42 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
   );
   const [user, setUser] = useState<AuthUser | null>(null);
   const [history, setHistory] = useState<Quote[]>([]);
+  const [threads, setThreads] = useState<SavedChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>('');
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
+  const [buyerEmail, setBuyerEmail] = useState('');
+  const [chatMode, setChatMode] = useState<ChatMode>('quote');
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [locating, setLocating] = useState(false);
   const [sending, setSending] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [focusedPinByMsg, setFocusedPinByMsg] = useState<Record<string, string | null>>({});
+  const [threadSearch, setThreadSearch] = useState('');
+  const [showMaps, setShowMaps] = useState(true);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeShop = shops.find((s) => s.slug === selectedShop);
   const isEmpty = messages.length === 0;
 
   useEffect(() => {
-    setUser(getStoredUser());
+    const stored = getStoredUser();
+    setUser(stored);
+    if (stored?.email) setBuyerEmail(stored.email);
+    setThreads(readSavedThreads());
+    setActiveThreadId((prev) => prev || `t-${Date.now()}`);
+    setThreadsLoaded(true);
     api
       .listShops()
       .then((list) => {
@@ -455,6 +553,29 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
         // Keep default slug silently if shop list is unreachable.
       });
   }, [initialShopSlug]);
+
+  // Persist current conversation cleanly whenever messages change.
+  useEffect(() => {
+    if (!threadsLoaded || !activeThreadId || messages.length === 0) return;
+    const nowIso = new Date().toISOString();
+    setThreads((prev) => {
+      const existing = prev.find((t) => t.id === activeThreadId);
+      const updatedThread: SavedChatThread = {
+        id: activeThreadId,
+        title: deriveThreadTitle(messages),
+        mode: chatMode,
+        createdAt: existing?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+        messages,
+      };
+      const next = [
+        updatedThread,
+        ...prev.filter((t) => t.id !== activeThreadId),
+      ].slice(0, MAX_SAVED_THREADS);
+      writeSavedThreads(next);
+      return next;
+    });
+  }, [messages, activeThreadId, chatMode, threadsLoaded]);
 
   useEffect(() => {
     if (!user) {
@@ -481,6 +602,28 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
   }, [input]);
 
   function startNewChat() {
+    // Ensure current conversation is cleanly stored before clearing.
+    if (messages.length > 0) {
+      const nowIso = new Date().toISOString();
+      setThreads((prev) => {
+        const existing = prev.find((t) => t.id === activeThreadId);
+        const saved: SavedChatThread = {
+          id: activeThreadId,
+          title: deriveThreadTitle(messages),
+          mode: chatMode,
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+          messages,
+        };
+        const next = [
+          saved,
+          ...prev.filter((t) => t.id !== activeThreadId),
+        ].slice(0, MAX_SAVED_THREADS);
+        writeSavedThreads(next);
+        return next;
+      });
+    }
+    setActiveThreadId(`t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
     setMessages([]);
     setInput('');
     setMicError(null);
@@ -488,7 +631,40 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     textareaRef.current?.focus();
   }
 
+  function openThread(thread: SavedChatThread) {
+    setActiveThreadId(thread.id);
+    setMessages(thread.messages);
+    setChatMode(thread.mode);
+    setInput('');
+    setMicError(null);
+    setMobileDrawerOpen(false);
+  }
+
+  function deleteThread(threadId: string) {
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== threadId);
+      writeSavedThreads(next);
+      return next;
+    });
+    if (threadId === activeThreadId) {
+      setActiveThreadId(`t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+      setMessages([]);
+      setInput('');
+    }
+  }
+
+  function clearAllThreads() {
+    setThreads([]);
+    writeSavedThreads([]);
+    setActiveThreadId(`t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    setMessages([]);
+    setInput('');
+    setThreadSearch('');
+  }
+
   function loadHistoryQuote(quote: Quote) {
+    const quoteThreadId = `q-${quote.id}`;
+    setActiveThreadId(quoteThreadId);
     setMessages([
       { id: `h-u-${quote.id}`, sender: 'user', text: quote.rawRequest },
       {
@@ -513,14 +689,40 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     setMobileDrawerOpen(false);
   }
 
-  async function sendTextQuote(text: string) {
+  function detectUserLocation() {
+    if (!navigator.geolocation) {
+      setMicError('Location detection is not supported in this browser.');
+      return;
+    }
+    setLocating(true);
+    setMicError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserCoords({
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+        });
+        setChatMode('ask');
+        setLocating(false);
+      },
+      () => {
+        setMicError('Location permission denied. Allow GPS to compute exact distances.');
+        setLocating(false);
+      },
+      { timeout: 8000 },
+    );
+  }
+
+  async function sendTextQuote(text: string, overrideMode?: ChatMode) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
+    const activeMode = overrideMode ?? chatMode;
 
     const lastAgent = [...messages]
       .reverse()
       .find((m) => m.sender === 'agent' && m.response);
     const pendingClarification =
+      activeMode === 'quote' &&
       lastAgent?.response?.status === 'NEEDS_CLARIFICATION' &&
       lastAgent.response.quote?.rawRequest
         ? lastAgent.response.quote.rawRequest
@@ -535,25 +737,46 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     setMicError(null);
 
     try {
-      const response = await api.createQuote(
-        pendingClarification
-          ? {
-              request: pendingClarification,
-              clarifications: [trimmed],
-              shopSlug: selectedShop,
-            }
-          : {
-              request: trimmed,
-              shopSlug: selectedShop,
-            },
-      );
+      if (activeMode === 'ask') {
+        const historyPayload = messages
+          .filter((m) => !m.error && m.text.trim().length > 0)
+          .slice(-6)
+          .map((m) => ({
+            role: (m.sender === 'user' ? 'user' : 'assistant') as
+              | 'user'
+              | 'assistant',
+            text: m.text.slice(0, 400),
+          }));
+
+        const assistantResponse = await api.askShopAssistant({
+          question: trimmed,
+          userLat: userCoords?.lat ?? null,
+          userLng: userCoords?.lng ?? null,
+          history: historyPayload,
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            sender: 'agent',
+            text: assistantResponse.answer,
+            assistantResponse,
+          },
+        ]);
+        return;
+      }
+
+      const broadcast = await api.broadcastQuote({
+        request: trimmed,
+        buyerEmail: buyerEmail.trim() || undefined,
+      });
       setMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
           sender: 'agent',
-          text: response.message || 'Here is your calculated quote.',
-          response,
+          text: broadcast.message,
+          broadcastResponse: broadcast,
         },
       ]);
       if (user) {
@@ -578,6 +801,85 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
       ]);
     } finally {
       setSending(false);
+    }
+  }
+
+  function printBroadcastQuote(broadcast: BroadcastQuoteResponse) {
+    const rowsHtml = broadcast.shops
+      .map(
+        (s, idx) =>
+          `<tr><td style="padding:8px;border-bottom:1px solid #e5e2d9">#${idx + 1}</td><td style="padding:8px;border-bottom:1px solid #e5e2d9"><strong>${s.name}</strong><br/><span style="font-size:11px;color:#555">${s.address || s.location || 'Addis Ababa'}</span></td><td style="padding:8px;border-bottom:1px solid #e5e2d9;font-family:monospace;font-size:11px">${s.contactEmail || '—'}</td></tr>`,
+      )
+      .join('');
+    const html = `<!doctype html><html><head><title>WagaQuote - Material Quote</title><style>body{font-family:Arial,sans-serif;max-width:720px;margin:32px auto;color:#111419}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:16px}th{text-align:left;background:#0b0d10;color:#f59e0b;padding:8px;font-size:12px}.box{background:#faf9f6;border:1px solid #e5e2d9;border-radius:10px;padding:14px;margin:16px 0}</style></head><body><h1>WagaQuote</h1><p style="color:#555;font-size:13px;margin:0">Verified Construction Material Quote Summary · ${new Date().toLocaleDateString()}</p><div class="box"><div style="font-size:11px;text-transform:uppercase;color:#666;font-weight:bold">Corrected Quote Sent</div><p style="font-size:15px;font-weight:600;margin:6px 0 0">${broadcast.correctedRequest}</p></div><p style="font-size:13px">${broadcast.message}</p><table><thead><tr><th>#</th><th>Supplier</th><th>Contact Email</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+    const win = window.open('', '_blank', 'width=800,height=700');
+    if (!win) return;
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    win.print();
+  }
+
+  async function handleImageUpload(file: File | undefined) {
+    if (!file || sending) return;
+    if (!file.type.startsWith('image/')) {
+      setMicError('Please upload a PNG, JPEG, or WEBP photo.');
+      return;
+    }
+    const placeholderId = `img-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      { id: placeholderId, sender: 'user', text: 'Reading material list photo...' },
+    ]);
+    setSending(true);
+    setMicError(null);
+    try {
+      const imageBase64 = await blobToBase64(file);
+      const result = await api.extractFromMaterialImage({
+        imageBase64,
+        mimeType: file.type,
+        autoBroadcast: chatMode === 'quote',
+        buyerEmail: buyerEmail.trim() || undefined,
+      });
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === placeholderId
+            ? { ...m, text: `Photo list: ${result.extractedText}` }
+            : m,
+        ),
+      ]);
+      if (result.broadcast) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            sender: 'agent',
+            text: result.broadcast!.message,
+            broadcastResponse: result.broadcast!,
+          },
+        ]);
+      } else {
+        await sendTextQuote(result.extractedText, 'ask');
+      }
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === placeholderId
+            ? { ...m, text: 'Could not read materials from image.' }
+            : m,
+        ),
+        {
+          id: `ie-${Date.now()}`,
+          sender: 'agent',
+          text:
+            err instanceof ApiError
+              ? err.message
+              : 'Could not process image. Try a clearer photo.',
+        },
+      ]);
+    } finally {
+      setSending(false);
+      if (imageInputRef.current) imageInputRef.current.value = '';
     }
   }
 
@@ -633,22 +935,45 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
 
         try {
           const audioBase64 = await blobToBase64(blob);
-          const response = await api.createVoiceQuote({
+          if (chatMode === 'ask') {
+            const assistantResponse = await api.askShopAssistantVoice({
+              audioBase64,
+              mimeType: actualMime,
+              userLat: userCoords?.lat ?? null,
+              userLng: userCoords?.lng ?? null,
+            });
+            setMessages((prev) => [
+              ...prev.map((m) =>
+                m.id === placeholderId && assistantResponse.transcript
+                  ? { ...m, text: assistantResponse.transcript }
+                  : m,
+              ),
+              {
+                id: `a-${Date.now()}`,
+                sender: 'agent',
+                text: assistantResponse.answer,
+                assistantResponse,
+              },
+            ]);
+            return;
+          }
+
+          const broadcast = await api.broadcastQuoteVoice({
             audioBase64,
             mimeType: actualMime,
-            shopSlug: selectedShop,
+            buyerEmail: buyerEmail.trim() || undefined,
           });
           setMessages((prev) => [
             ...prev.map((m) =>
-              m.id === placeholderId && response.transcript
-                ? { ...m, text: response.transcript }
+              m.id === placeholderId && broadcast.transcript
+                ? { ...m, text: broadcast.transcript }
                 : m,
             ),
             {
               id: `a-${Date.now()}`,
               sender: 'agent',
-              text: response.message || 'Here is your quote from your voice message.',
-              response,
+              text: broadcast.message,
+              broadcastResponse: broadcast,
             },
           ]);
           if (user) {
@@ -691,9 +1016,9 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
   }
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-ice-50/90 text-navy-900">
+    <div className="flex h-full flex-col bg-stone-50 text-carbon-900">
       {/* Sidebar header */}
-      <div className="flex h-14 items-center justify-between px-4">
+      <div className="flex h-14 items-center justify-between border-b border-stone-200/70 px-4">
         <BrandLogo />
         <button
           type="button"
@@ -702,122 +1027,187 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
             setMobileDrawerOpen(false);
           }}
           aria-label="Close sidebar"
-          className="rounded-lg p-1.5 text-ink-500 transition-colors hover:bg-ice-200/60 hover:text-navy-900"
+          className="rounded-lg p-1.5 text-ink-500 transition-colors hover:bg-stone-200/60 hover:text-carbon-900"
         >
           <PanelLeftIcon className="hidden h-4 w-4 md:block" />
           <CloseIcon className="h-4 w-4 md:hidden" />
         </button>
       </div>
 
-      <div className="px-3 pb-3">
+      <div className="p-3">
         <button
           type="button"
           onClick={startNewChat}
-          className="flex w-full items-center gap-2 rounded-xl border border-ice-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-navy-900 shadow-sm transition-all hover:border-navy-700/30 hover:bg-ice-50"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-carbon-900 px-3.5 py-2.5 text-xs font-semibold text-brand-amber shadow-xs transition-all hover:bg-carbon-800"
         >
-          <PlusIcon className="h-4 w-4 text-navy-900" />
-          New quote
+          <PlusIcon className="h-4 w-4" />
+          New Chat
         </button>
       </div>
 
-      {/* Active Shop Selector */}
-      <div className="px-3 pb-3">
-        <label className="mb-1.5 block px-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-500">
-          Price List Shop
-        </label>
-        <div className="relative flex items-center rounded-xl border border-ice-200 bg-white px-3 py-2 shadow-xs">
-          <StoreIcon className="mr-2 h-4 w-4 shrink-0 text-navy-700" />
-          <select
-            aria-label="Select shop"
-            value={selectedShop}
-            onChange={(e) => setSelectedShop(e.target.value)}
-            className="w-full appearance-none bg-transparent text-xs font-semibold text-navy-900 focus:outline-none"
-          >
-            {shops.length > 0 ? (
-              shops.map((s) => (
-                <option key={s.slug} value={s.slug}>
-                  {s.name}
-                </option>
-              ))
-            ) : (
-              <option value="addis-build-supply">Addis Build Supply</option>
-            )}
-          </select>
-        </div>
-      </div>
-
-      {/* History */}
+      {/* Chat Conversation History */}
       <div className="flex-1 overflow-y-auto px-3 py-1">
         <div className="mb-2 flex items-center justify-between px-1">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-500">
-            Recent Quotes
+          <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-500">
+            Conversations {threads.length > 0 ? `(${threads.length})` : ''}
           </span>
-          <ClockIcon className="h-3.5 w-3.5 text-ink-500" />
+          {threads.length > 0 && (
+            <button
+              type="button"
+              onClick={clearAllThreads}
+              className="text-[10px] font-semibold text-ink-400 transition-colors hover:text-red-600"
+            >
+              Clear all
+            </button>
+          )}
         </div>
 
-        {!user ? (
-          <div className="rounded-xl border border-dashed border-ice-200 bg-white/70 p-3.5 text-[11px] leading-relaxed text-ink-600">
-            <p className="font-semibold text-navy-900">Guest mode active</p>
+        {threads.length > 0 && (
+          <div className="mb-3">
+            <input
+              type="search"
+              value={threadSearch}
+              onChange={(e) => setThreadSearch(e.target.value)}
+              placeholder="Search chats..."
+              className="w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs text-carbon-900 placeholder:text-ink-400 focus:border-carbon-900 focus:outline-none"
+            />
+          </div>
+        )}
+
+        {threads.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-stone-300 bg-white p-3.5 text-[11px] leading-relaxed text-ink-600">
+            <p className="font-semibold text-carbon-900">No conversations yet</p>
             <p className="mt-1">
-              Request quotes freely with no sign-up. Sign in to save quote history.
+              Every chat is saved automatically here so you can reopen or delete it anytime.
             </p>
-            <div className="mt-3 flex gap-2">
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {groupThreadsByDate(
+              threads.filter((t) =>
+                threadSearch.trim()
+                  ? t.title.toLowerCase().includes(threadSearch.trim().toLowerCase())
+                  : true,
+              ),
+            ).map((group) => (
+              <div key={group.label}>
+                <p className="mb-1 px-1.5 font-mono text-[9px] font-bold uppercase tracking-wider text-ink-400">
+                  {group.label}
+                </p>
+                <ul className="space-y-1">
+                  {group.items.map((thread) => {
+                    const isActive = thread.id === activeThreadId;
+                    return (
+                      <li key={thread.id} className="group relative">
+                        <button
+                          type="button"
+                          onClick={() => openThread(thread)}
+                          className={`w-full rounded-xl border px-2.5 py-2 pr-8 text-left transition-all ${
+                            isActive
+                              ? 'border-carbon-900/15 bg-white shadow-xs'
+                              : 'border-transparent hover:border-stone-200 hover:bg-white/80'
+                          }`}
+                        >
+                          <p
+                            className={`truncate font-ethiopic text-xs ${
+                              isActive
+                                ? 'font-bold text-carbon-900'
+                                : 'font-medium text-ink-700'
+                            }`}
+                          >
+                            {thread.title}
+                          </p>
+                          <p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-ink-400">
+                            <span className="font-mono uppercase">
+                              {thread.mode === 'ask' ? 'AI' : 'Quote'}
+                            </span>
+                            <span>·</span>
+                            <span>{thread.messages.length} msgs</span>
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete conversation ${thread.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteThread(thread.id);
+                          }}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-ink-400 opacity-70 transition-all hover:bg-red-50 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100"
+                        >
+                          <CloseIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Saved Server Quotes (logged-in users) */}
+        {user && history.length > 0 && (
+          <div className="mt-5 border-t border-stone-200/80 pt-3">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-500">
+                Saved Quotes
+              </span>
+              <ClockIcon className="h-3.5 w-3.5 text-ink-400" />
+            </div>
+            <ul className="space-y-1">
+              {history.slice(0, 8).map((q) => (
+                <li key={q.id}>
+                  <button
+                    type="button"
+                    onClick={() => loadHistoryQuote(q)}
+                    className="w-full rounded-xl border border-transparent px-2.5 py-2 text-left transition-all hover:border-stone-200 hover:bg-white hover:shadow-xs"
+                  >
+                    <p className="truncate font-ethiopic text-xs font-medium text-carbon-900">
+                      {q.rawRequest}
+                    </p>
+                    <p className="mt-0.5 flex items-center justify-between text-[10px] text-ink-500">
+                      <span>{formatDate(q.createdAt)}</span>
+                      <span className="font-mono font-semibold tabular-nums text-emerald-700">
+                        {formatEtb(q.subtotal)}
+                      </span>
+                    </p>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {!user && (
+          <div className="mt-4 rounded-xl border border-stone-200 bg-white/80 p-3 text-[11px] leading-relaxed text-ink-600">
+            <p className="font-semibold text-carbon-900">Guest mode active</p>
+            <p className="mt-0.5 text-[10px]">
+              Sign in to sync formal quotes &amp; orders across devices.
+            </p>
+            <div className="mt-2 flex gap-2">
               <Link
                 href="/login"
-                className="rounded-full bg-navy-900 px-3 py-1 text-[11px] font-semibold text-white hover:bg-navy-800"
+                className="rounded-full bg-carbon-900 px-2.5 py-1 text-[10px] font-semibold text-brand-amber hover:bg-carbon-800"
               >
                 Sign in
               </Link>
               <Link
                 href="/register"
-                className="rounded-full border border-ice-200 bg-white px-3 py-1 text-[11px] font-semibold text-navy-900 hover:bg-ice-50"
+                className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
               >
                 Register
               </Link>
             </div>
           </div>
-        ) : history.length === 0 ? (
-          <p className="px-2 py-4 text-xs text-ink-500">
-            No saved quotes yet. Your quotes will show up here.
-          </p>
-        ) : (
-          <ul className="space-y-1">
-            {history.map((q) => (
-              <li key={q.id}>
-                <button
-                  type="button"
-                  onClick={() => loadHistoryQuote(q)}
-                  className="w-full rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white hover:shadow-xs"
-                >
-                  <p className="truncate font-ethiopic text-xs font-medium text-navy-900">
-                    {q.rawRequest}
-                  </p>
-                  <p className="mt-0.5 flex items-center justify-between text-[10px] text-ink-500">
-                    <span>{formatDate(q.createdAt)}</span>
-                    <span className="font-semibold tabular-nums text-ink-700">
-                      {formatEtb(q.subtotal)}
-                    </span>
-                  </p>
-                </button>
-              </li>
-            ))}
-          </ul>
         )}
       </div>
 
       {/* Sidebar footer */}
-      <div className="border-t border-ice-200/80 p-3">
-        <div className="flex flex-col gap-1 text-xs font-medium text-ink-700">
-          <Link
-            href="/order"
-            className="flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-white hover:text-navy-900"
-          >
-            <CheckCircleIcon className="h-4 w-4 text-ink-500" />
-            Track Order
-          </Link>
+      <div className="border-t border-stone-200/80 p-3">
+        <div className="flex flex-col gap-0.5 text-xs font-medium text-ink-700">
           <Link
             href="/dashboard"
-            className="flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-white hover:text-navy-900"
+            className="flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-white hover:text-carbon-900"
           >
             <StoreIcon className="h-4 w-4 text-ink-500" />
             {user?.role === 'SHOP_OWNER' || user?.role === 'ADMIN'
@@ -826,7 +1216,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
           </Link>
           <Link
             href="/"
-            className="flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-white hover:text-navy-900"
+            className="flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-white hover:text-carbon-900"
           >
             <HomeIcon className="h-4 w-4 text-ink-500" />
             Back to Home
@@ -834,15 +1224,15 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
         </div>
 
         {user && (
-          <div className="mt-2 flex items-center gap-2.5 rounded-xl bg-white px-2.5 py-2 ring-1 ring-ice-200">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-navy-900 text-xs font-bold text-white">
+          <div className="mt-2 flex items-center gap-2.5 rounded-xl border border-stone-200 bg-white px-2.5 py-2">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-carbon-900 text-xs font-bold text-brand-amber">
               {user.name.slice(0, 1).toUpperCase()}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-xs font-semibold text-navy-900">
+              <p className="truncate text-xs font-semibold text-carbon-900">
                 {user.name}
               </p>
-              <p className="text-[10px] font-medium uppercase tracking-wider text-ink-500">
+              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-ink-500">
                 {user.role === 'SHOP_OWNER' ? 'Shop Owner' : user.role}
               </p>
             </div>
@@ -856,10 +1246,10 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     <div className="mx-auto w-full max-w-3xl">
       <form
         onSubmit={handleSubmit}
-        className={`relative rounded-[26px] border bg-white p-2 shadow-[0_10px_36px_-14px_rgba(11,32,58,0.16)] transition-all ${
+        className={`relative rounded-2xl border bg-white p-2 transition-colors ${
           recording
             ? 'border-red-300 ring-4 ring-red-100/70'
-            : 'border-ice-200 focus-within:border-navy-700/40 focus-within:ring-4 focus-within:ring-ice-100'
+            : 'border-stone-200 focus-within:border-carbon-900/60 focus-within:ring-4 focus-within:ring-brand-amber/15'
         }`}
       >
         {recording ? (
@@ -886,42 +1276,95 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
               className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700"
             >
               <StopSquareIcon className="h-3.5 w-3.5" />
-              Stop &amp; Quote
+              Stop &amp; Send
             </button>
           </div>
         ) : (
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5">
             <textarea
               ref={textareaRef}
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask in English or አማርኛ — e.g. 20 bags Dangote cement, 10 pcs rebar 12mm…"
-              className="max-h-40 w-full resize-none bg-transparent px-4 pt-2.5 pb-1 font-ethiopic text-[15px] leading-relaxed text-navy-900 placeholder:text-ink-500/70 focus:outline-none"
+              placeholder={
+                chatMode === 'ask'
+                  ? 'Ask about prices, top suppliers near me, or estimate a bundle (EN / አማርኛ)...'
+                  : 'List materials & quantities — e.g. 20 bags Dangote cement, 10 pcs rebar 12mm...'
+              }
+              className="max-h-40 w-full resize-none overflow-hidden bg-transparent px-4 pt-3 pb-1.5 font-ethiopic text-[15px] leading-relaxed text-carbon-900 placeholder:text-ink-400 focus:outline-none"
             />
-            <div className="flex items-center justify-between px-2 pb-1">
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void handleImageUpload(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  disabled={sending}
+                  aria-label="Upload material list photo"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-carbon-900 transition-colors hover:bg-stone-100 disabled:opacity-50"
+                >
+                  Photo
+                </button>
                 <button
                   type="button"
                   onClick={() => void startRecording()}
                   disabled={sending}
                   aria-label="Record voice request"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-ice-200 bg-ice-50 px-3 text-xs font-semibold text-navy-900 transition-colors hover:bg-ice-100 disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-carbon-900 transition-colors hover:bg-stone-100 disabled:opacity-50"
                 >
-                  <MicIcon className="h-3.5 w-3.5" />
+                  <MicIcon className="h-3.5 w-3.5 text-brand-amber-dark" />
                   <span className="hidden sm:inline">Voice</span>
                 </button>
-                <span className="hidden text-[11px] text-ink-500 sm:inline">
-                  Shift+Enter for new line
-                </span>
+                <div className="inline-flex rounded-full bg-stone-100 p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setChatMode('quote')}
+                    className={`rounded-full px-3 py-1 transition-all ${
+                      chatMode === 'quote'
+                        ? 'bg-carbon-900 text-brand-amber shadow-xs'
+                        : 'text-ink-600 hover:text-carbon-900'
+                    }`}
+                  >
+                    Build Quote
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChatMode('ask')}
+                    className={`rounded-full px-3 py-1 transition-all ${
+                      chatMode === 'ask'
+                        ? 'bg-carbon-900 text-brand-amber shadow-xs'
+                        : 'text-ink-600 hover:text-carbon-900'
+                    }`}
+                  >
+                    Ask &amp; Compare
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={detectUserLocation}
+                  disabled={locating}
+                  className={`inline-flex h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
+                    userCoords
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-stone-200 bg-white text-ink-600 hover:bg-stone-100'
+                  }`}
+                >
+                  {locating ? 'Locating...' : userCoords ? 'GPS On' : 'Near Me'}
+                </button>
               </div>
 
               <button
                 type="submit"
                 disabled={sending || !input.trim()}
                 aria-label="Send message"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-navy-900 text-white transition-all hover:bg-navy-800 disabled:bg-ice-200 disabled:text-ink-500"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-carbon-900 text-brand-amber shadow-xs transition-all hover:bg-carbon-800 disabled:bg-stone-200 disabled:text-ink-400"
               >
                 <ArrowUpIcon className="h-4 w-4" />
               </button>
@@ -946,7 +1389,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     <div className="flex h-screen w-full overflow-hidden bg-white">
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden shrink-0 border-r border-ice-200 transition-all duration-200 md:block ${
+        className={`hidden shrink-0 border-r border-stone-200 transition-all duration-200 md:block ${
           sidebarOpen ? 'w-72' : 'w-0 overflow-hidden border-r-0'
         }`}
       >
@@ -960,9 +1403,9 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
             type="button"
             aria-label="Close drawer backdrop"
             onClick={() => setMobileDrawerOpen(false)}
-            className="absolute inset-0 bg-navy-950/40 backdrop-blur-xs"
+            className="absolute inset-0 bg-carbon-950/50 backdrop-blur-xs"
           />
-          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-ice-200 shadow-2xl">
+          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-stone-200 shadow-2xl">
             {sidebarContent}
           </aside>
         </div>
@@ -971,13 +1414,13 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
       {/* Main Workspace */}
       <div className="flex min-w-0 flex-1 flex-col bg-white">
         {/* Minimal AI Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-ice-200/70 bg-white/90 px-3 backdrop-blur-md sm:px-5">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-stone-200/80 bg-white/95 px-3 backdrop-blur-md sm:px-5">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="Open menu"
-              className="rounded-lg p-2 text-ink-600 hover:bg-ice-100 hover:text-navy-900 md:hidden"
+              className="rounded-lg p-2 text-ink-600 hover:bg-stone-100 hover:text-carbon-900 md:hidden"
             >
               <PanelLeftIcon className="h-4 w-4" />
             </button>
@@ -986,19 +1429,21 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                 type="button"
                 onClick={() => setSidebarOpen(true)}
                 aria-label="Open sidebar"
-                className="hidden rounded-lg p-2 text-ink-600 hover:bg-ice-100 hover:text-navy-900 md:inline-flex"
+                className="hidden rounded-lg p-2 text-ink-600 hover:bg-stone-100 hover:text-carbon-900 md:inline-flex"
               >
                 <PanelLeftIcon className="h-4 w-4" />
               </button>
             )}
 
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="text-sm font-semibold text-navy-900">
-                {activeShop?.name ?? 'Addis Build Supply'}
+            <div className="flex items-center gap-2.5">
+              <span className="font-display text-sm font-bold tracking-tight text-carbon-900">
+                WagaQuote AI
               </span>
-              <span className="hidden rounded-full bg-ice-100 px-2.5 py-0.5 text-[10px] font-semibold text-ink-700 sm:inline">
-                EN · አማርኛ
+              <span className="hidden rounded-full bg-brand-amber-soft px-2.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-brand-amber-dark sm:inline">
+                {chatMode === 'ask' ? 'Compare' : 'Quote'}
+              </span>
+              <span className="hidden rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-medium text-ink-600 md:inline">
+                EN / አማርኛ
               </span>
             </div>
           </div>
@@ -1008,57 +1453,70 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
               <button
                 type="button"
                 onClick={startNewChat}
-                className="inline-flex items-center gap-1 rounded-full border border-ice-200 px-3 py-1.5 text-xs font-semibold text-navy-900 transition-colors hover:bg-ice-50"
+                className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-3 py-1.5 text-xs font-semibold text-carbon-900 transition-colors hover:bg-stone-50"
               >
                 <PlusIcon className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New</span>
               </button>
             )}
             <Link
-              href={user ? '/dashboard' : '/login'}
-              className="rounded-full bg-navy-900 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-navy-800"
+              href={
+                !user
+                  ? '/login'
+                  : user.role === 'SHOP_OWNER' || user.role === 'ADMIN' || user.shopId
+                    ? '/dashboard'
+                    : '/dashboard?tab=add-shop'
+              }
+              className="rounded-full bg-carbon-900 px-3.5 py-1.5 text-xs font-semibold text-brand-amber transition-colors hover:bg-carbon-800"
             >
-              {user ? 'Dashboard' : 'Sign In'}
+              {!user
+                ? 'Sign In'
+                : user.role === 'SHOP_OWNER' || user.role === 'ADMIN' || user.shopId
+                  ? 'Dashboard'
+                  : 'Create Shop'}
             </Link>
           </div>
         </header>
 
         {/* Scrollable Thread or Centered Empty State */}
         {isEmpty ? (
-          <main className="bg-blueprint-grid flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-10">
+          <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#f9f6f0] px-4 py-12">
             <div className="w-full max-w-3xl text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-navy-900 text-white shadow-lg">
-                <SparklesIcon className="h-6 w-6" />
-              </div>
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-brand-amber-dark">
+                Construction Supply AI
+              </p>
 
-              <h1 className="mt-5 font-serif text-3xl font-bold tracking-tight text-navy-900 sm:text-4xl">
-                What materials do you need today?
+              <h1 className="mt-3 font-display text-3xl font-bold tracking-tight text-carbon-900 sm:text-5xl">
+                What do you need priced today?
               </h1>
-              <p className="mt-2 font-ethiopic text-sm text-ink-600 sm:text-base">
-                በአማርኛ ወይም በእንግሊዝኛ ይጻፉ — ወይም በድምጽ ይናገሩ።
+              <p className="mt-3 font-ethiopic text-sm text-ink-600 sm:text-base">
+                በአማርኛ ወይም በእንግሊዝኛ ይጻፉ ወይም በድምጽ ይናገሩ።
               </p>
 
               {/* Centered Composer */}
-              <div className="mt-8 text-left">{composer}</div>
+              <div className="mt-9 text-left">{composer}</div>
 
               {/* 2×2 Prompt Starter Cards */}
-              <div className="mx-auto mt-6 grid max-w-2xl gap-2.5 text-left sm:grid-cols-2">
+              <div className="mx-auto mt-7 grid max-w-2xl gap-3 text-left sm:grid-cols-2">
                 {STARTER_PROMPTS.map((item) => (
                   <button
                     key={item.prompt}
                     type="button"
-                    onClick={() => void sendTextQuote(item.prompt)}
-                    className="group rounded-2xl border border-ice-200 bg-white/90 p-3.5 transition-all hover:border-navy-700/35 hover:bg-white hover:shadow-[var(--shadow-soft)]"
+                    onClick={() => {
+                      setChatMode(item.mode);
+                      void sendTextQuote(item.prompt, item.mode);
+                    }}
+                    className="group rounded-2xl border border-stone-200 bg-white p-4 transition-colors hover:border-brand-amber"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-navy-900">
+                      <span className="font-display text-xs font-bold text-carbon-900">
                         {item.title}
                       </span>
-                      <span className="rounded-full bg-ice-100 px-2 py-0.5 text-[10px] font-semibold text-ink-600">
+                      <span className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[9px] font-bold uppercase text-ink-600 group-hover:bg-brand-amber-soft group-hover:text-brand-amber-dark">
                         {item.tag}
                       </span>
                     </div>
-                    <p className="mt-1.5 font-ethiopic text-xs text-ink-600 group-hover:text-navy-900">
+                    <p className="mt-1.5 font-ethiopic text-xs leading-relaxed text-ink-600 group-hover:text-carbon-900">
                       {item.prompt}
                     </p>
                   </button>
@@ -1068,7 +1526,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
           </main>
         ) : (
           <>
-            <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+            <main className="flex-1 overflow-y-auto bg-[#f9f6f0] px-4 py-6 sm:px-6">
               <div className="mx-auto max-w-3xl space-y-7">
                 {messages.map((msg) => (
                   <div
@@ -1078,15 +1536,15 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                     }`}
                   >
                     {msg.sender === 'agent' && (
-                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-900 text-white shadow-xs">
-                        <SparklesIcon className="h-4 w-4" />
+                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-carbon-900 font-display text-xs font-bold text-brand-amber">
+                        W
                       </div>
                     )}
 
                     {msg.sender === 'user' ? (
-                      <div className="max-w-[85%] rounded-3xl bg-ice-100 px-4 py-3 text-[15px] leading-relaxed text-navy-900 sm:max-w-[75%]">
+                      <div className="max-w-[85%] rounded-3xl rounded-tr-lg bg-carbon-900 px-4 py-3 text-[15px] leading-relaxed text-white shadow-xs sm:max-w-[75%]">
                         {msg.isVoice && (
-                          <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-navy-700">
+                          <p className="mb-1 flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-brand-amber">
                             <MicIcon className="h-3 w-3" />
                             Voice transcript
                           </p>
@@ -1099,6 +1557,125 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                           {msg.text}
                         </p>
 
+                        {msg.broadcastResponse &&
+                          msg.broadcastResponse.sentCount > 0 && (
+                          <div className="mt-3 overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50/70 px-4 py-3">
+                              <div className="flex items-center gap-2">
+                                <CheckCircleIcon className="h-4 w-4 text-emerald-700" />
+                                <p className="font-display text-xs font-bold text-emerald-950">
+                                  Quote Broadcast Confirmed ·{' '}
+                                  {msg.broadcastResponse.sentCount}{' '}
+                                  {msg.broadcastResponse.sentCount === 1
+                                    ? 'shop'
+                                    : 'shops'}
+                                </p>
+                              </div>
+                              {msg.broadcastResponse.locationFilter && (
+                                <span className="rounded-full bg-carbon-900 px-2.5 py-0.5 font-mono text-[9px] font-bold uppercase text-brand-amber">
+                                  {msg.broadcastResponse.locationFilter}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => printBroadcastQuote(msg.broadcastResponse!)}
+                                className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
+                              >
+                                Print / PDF
+                              </button>
+                            </div>
+
+                            {/* Clean spell-corrected quote shown back to buyer */}
+                            <div className="border-b border-stone-100 bg-stone-50/60 px-4 py-3">
+                              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-ink-500">
+                                Corrected Quote Sent to Shops
+                              </p>
+                              <p className="mt-1 font-ethiopic text-sm font-semibold text-carbon-900">
+                                {msg.broadcastResponse.correctedRequest}
+                              </p>
+                              {msg.broadcastResponse.buyerEmail && (
+                                <p className="mt-1 text-[11px] text-emerald-700">
+                                  Shops can reply directly to:{' '}
+                                  <strong>{msg.broadcastResponse.buyerEmail}</strong>
+                                </p>
+                              )}
+                            </div>
+
+                            {/* List of contacted shops + contacts */}
+                            {msg.broadcastResponse.shops.length > 0 && (
+                              <div className="divide-y divide-stone-100">
+                                {msg.broadcastResponse.shops.map((s, idx) => {
+                                  const mapUrl =
+                                    typeof s.latitude === 'number' &&
+                                    typeof s.longitude === 'number'
+                                      ? `https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=15/${s.latitude}/${s.longitude}`
+                                      : null;
+                                  return (
+                                    <div
+                                      key={s.id}
+                                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+                                    >
+                                      <div className="flex min-w-0 items-center gap-3">
+                                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-carbon-900 font-mono text-[10px] font-bold text-brand-amber">
+                                          #{idx + 1}
+                                        </span>
+                                        {s.logoUrl ? (
+                                          // eslint-disable-next-line @next/next/no-img-element
+                                          <img
+                                            src={s.logoUrl}
+                                            alt={s.name}
+                                            className="h-9 w-9 shrink-0 rounded-lg border border-stone-200 object-cover"
+                                          />
+                                        ) : (
+                                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-carbon-900">
+                                            <StoreIcon className="h-4 w-4" />
+                                          </div>
+                                        )}
+                                        <div className="min-w-0">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <p className="font-display font-bold text-carbon-900">
+                                              {s.name}
+                                            </p>
+                                            {s.planTier === 'ENTERPRISE' && (
+                                              <span className="rounded-full bg-carbon-900 px-1.5 py-0.5 font-mono text-[8px] font-bold text-brand-amber">
+                                                Top 10%
+                                              </span>
+                                            )}
+                                            {s.planTier === 'PRO' && (
+                                              <span className="rounded-full bg-brand-amber-soft px-1.5 py-0.5 font-mono text-[8px] font-bold text-brand-amber-dark">
+                                                Top 25%
+                                              </span>
+                                            )}
+                                          </div>
+                                          <p className="truncate text-[11px] text-ink-500">
+                                            {s.address || s.location || 'Addis Ababa'}
+                                          </p>
+                                          {s.contactEmail && (
+                                            <p className="font-mono text-[10px] text-ink-700">
+                                              Contact: {s.contactEmail}
+                                            </p>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {mapUrl && (
+                                        <a
+                                          href={mapUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="shrink-0 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
+                                        >
+                                          Map pin →
+                                        </a>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {msg.response && (
                           <QuoteReceipt
                             response={msg.response}
@@ -1108,6 +1685,573 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                             }}
                           />
                         )}
+
+                        {msg.assistantResponse?.budgetNotice && (
+                          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs font-medium text-amber-950">
+                            {msg.assistantResponse.budgetNotice}
+                          </div>
+                        )}
+
+                        {msg.assistantResponse?.comparisonWinner && (
+                          <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-amber-300/80 bg-amber-50/70 p-3 sm:grid-cols-4">
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase text-brand-amber-dark">
+                                Best Unit Price
+                              </p>
+                              <p className="mt-0.5 truncate text-xs font-bold text-carbon-900">
+                                {msg.assistantResponse.comparisonWinner.bestPriceShop || '—'}
+                              </p>
+                              {msg.assistantResponse.comparisonWinner.bestPriceEtb && (
+                                <p className="font-mono text-[10px] text-ink-600">
+                                  {formatEtb(msg.assistantResponse.comparisonWinner.bestPriceEtb)}
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase text-brand-amber-dark">
+                                Lowest Delivery
+                              </p>
+                              <p className="mt-0.5 truncate text-xs font-bold text-carbon-900">
+                                {msg.assistantResponse.comparisonWinner.bestDeliveryShop || 'TBD'}
+                              </p>
+                              {msg.assistantResponse.comparisonWinner.bestDeliveryEtb !== null && (
+                                <p className="font-mono text-[10px] text-ink-600">
+                                  {formatEtb(msg.assistantResponse.comparisonWinner.bestDeliveryEtb)}
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase text-brand-amber-dark">
+                                Closest Shop
+                              </p>
+                              <p className="mt-0.5 truncate text-xs font-bold text-carbon-900">
+                                {msg.assistantResponse.comparisonWinner.closestShop || 'Enable GPS'}
+                              </p>
+                              {msg.assistantResponse.comparisonWinner.closestDistanceKm !== null && (
+                                <p className="font-mono text-[10px] text-emerald-700">
+                                  {msg.assistantResponse.comparisonWinner.closestDistanceKm} km away
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase text-brand-amber-dark">
+                                Best Delivered
+                              </p>
+                              <p className="mt-0.5 truncate text-xs font-bold text-carbon-900">
+                                {msg.assistantResponse.comparisonWinner.bestDeliveredShop || 'TBD'}
+                              </p>
+                              {msg.assistantResponse.comparisonWinner.bestDeliveredTotalEtb !== null && (
+                                <p className="font-mono text-[10px] text-emerald-700">
+                                  {formatEtb(msg.assistantResponse.comparisonWinner.bestDeliveredTotalEtb)}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {msg.assistantResponse?.priceInsight && (
+                          <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-stone-200 bg-stone-50/90 p-3 sm:grid-cols-4">
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-ink-500">
+                                Lowest Price
+                              </p>
+                              <p className="mt-0.5 font-mono text-sm font-bold text-emerald-700">
+                                {formatEtb(msg.assistantResponse.priceInsight.lowestPriceEtb)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-ink-500">
+                                Average
+                              </p>
+                              <p className="mt-0.5 font-mono text-sm font-bold text-carbon-900">
+                                {formatEtb(msg.assistantResponse.priceInsight.averagePriceEtb)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-ink-500">
+                                Highest
+                              </p>
+                              <p className="mt-0.5 font-mono text-sm font-bold text-carbon-900">
+                                {formatEtb(msg.assistantResponse.priceInsight.highestPriceEtb)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-ink-500">
+                                Max Savings
+                              </p>
+                              <p className="mt-0.5 font-mono text-sm font-bold text-brand-amber-dark">
+                                {formatEtb(msg.assistantResponse.priceInsight.potentialSavingsEtb)}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {msg.assistantResponse?.projectEstimate && (
+                          <div className="mt-3 overflow-hidden rounded-2xl border border-carbon-900/15 bg-white shadow-xs">
+                            <div className="flex items-center justify-between bg-carbon-900 px-4 py-2.5 text-white">
+                              <p className="font-display text-xs font-bold">
+                                Verified Cost Estimate (Code-Calculated)
+                              </p>
+                              <span className="rounded-full bg-brand-amber/20 px-2 py-0.5 font-mono text-[9px] font-bold text-brand-amber">
+                                {msg.assistantResponse.projectEstimate.lines.length} items
+                              </span>
+                            </div>
+                            <div className="divide-y divide-stone-100">
+                              {msg.assistantResponse.projectEstimate.lines.map((line, li) => (
+                                <div
+                                  key={`${line.shopSlug}-${line.productName}-${li}`}
+                                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    {line.productImageUrl && (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={line.productImageUrl}
+                                        alt={line.productName}
+                                        className="h-9 w-11 shrink-0 rounded-lg border border-stone-200 object-cover"
+                                      />
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold text-carbon-900">
+                                        {line.quantity} × {line.productName}
+                                      </p>
+                                      <p className="truncate text-[11px] text-ink-500">
+                                        {line.shopName} · {formatEtb(line.unitPriceEtb)} / {line.unit}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <p className="shrink-0 font-mono text-xs font-bold text-carbon-900">
+                                    {formatEtb(line.lineTotalEtb)}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="space-y-1 border-t border-stone-200 bg-stone-50 px-4 py-3 text-xs">
+                              <div className="flex justify-between text-ink-600">
+                                <span>Items subtotal</span>
+                                <span className="font-mono font-semibold text-carbon-900">
+                                  {formatEtb(msg.assistantResponse.projectEstimate.subtotalEtb)}
+                                </span>
+                              </div>
+                              <div className="flex justify-between text-ink-600">
+                                <span>Delivery fee</span>
+                                <span className="font-mono font-semibold text-carbon-900">
+                                  {msg.assistantResponse.projectEstimate.deliveryFeeLabel}
+                                </span>
+                              </div>
+                              <div className="flex justify-between border-t border-stone-200 pt-1.5 font-semibold text-carbon-900">
+                                <span>Estimated total</span>
+                                <span className="font-mono text-sm font-bold text-emerald-700">
+                                  {msg.assistantResponse.projectEstimate.totalEtb !== null
+                                    ? formatEtb(msg.assistantResponse.projectEstimate.totalEtb)
+                                    : `${formatEtb(msg.assistantResponse.projectEstimate.subtotalEtb)} + delivery`}
+                                </span>
+                              </div>
+                              <p className="pt-1 text-[10px] text-ink-500">
+                                {msg.assistantResponse.projectEstimate.note}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {msg.assistantResponse?.comparison &&
+                          msg.assistantResponse.comparison.length > 0 &&
+                          (() => {
+                            const rows = msg.assistantResponse!.comparison;
+                            const uniqueShops = new Set(
+                              rows.map((r) => r.shopSlug || r.shopName),
+                            );
+                            const isSingleShop = uniqueShops.size === 1 && rows.length > 1;
+
+                            if (isSingleShop) {
+                              const lead = rows[0];
+                              const hasCoords =
+                                typeof lead.latitude === 'number' &&
+                                typeof lead.longitude === 'number';
+                              const mapsUrl = hasCoords
+                                ? `https://www.openstreetmap.org/?mlat=${lead.latitude}&mlon=${lead.longitude}#map=15/${lead.latitude}/${lead.longitude}`
+                                : null;
+                              const embedSrc = hasCoords
+                                ? `https://www.openstreetmap.org/export/embed.html?bbox=${(lead.longitude! - 0.015).toFixed(5)},${(lead.latitude! - 0.015).toFixed(5)},${(lead.longitude! + 0.015).toFixed(5)},${(lead.latitude! + 0.015).toFixed(5)}&layer=mapnik&marker=${lead.latitude!.toFixed(5)},${lead.longitude!.toFixed(5)}`
+                                : null;
+
+                              return (
+                                <div className="mt-3 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
+                                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-stone-100 bg-stone-50/70 p-4">
+                                    <div className="flex items-start gap-3">
+                                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-stone-200 bg-white">
+                                        {lead.logoUrl ? (
+                                          // eslint-disable-next-line @next/next/no-img-element
+                                          <img
+                                            src={lead.logoUrl}
+                                            alt={lead.shopName}
+                                            className="h-full w-full object-cover"
+                                          />
+                                        ) : (
+                                          <StoreIcon className="h-5 w-5 text-carbon-800" />
+                                        )}
+                                      </div>
+                                      <div>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <p className="font-display text-sm font-bold text-carbon-900">
+                                            {lead.shopName}
+                                          </p>
+                                          {lead.planTier === 'ENTERPRISE' && (
+                                            <span className="rounded-full bg-carbon-900 px-2 py-0.5 font-mono text-[9px] font-bold text-brand-amber">
+                                              Top 10%
+                                            </span>
+                                          )}
+                                          {lead.planTier === 'PRO' && (
+                                            <span className="rounded-full bg-brand-amber-soft px-2 py-0.5 font-mono text-[9px] font-bold text-brand-amber-dark">
+                                              Top 25%
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="mt-0.5 text-[11px] text-ink-500">
+                                          {lead.address || lead.location || 'Location pending'}
+                                          {typeof lead.distanceKm === 'number' && (
+                                            <span className="ml-1.5 font-mono font-semibold text-emerald-700">
+                                              · {lead.distanceKm} km away
+                                            </span>
+                                          )}
+                                        </p>
+                                        <p className="mt-0.5 font-mono text-[10px] text-ink-500">
+                                          Delivery: {lead.deliveryFeeLabel ?? 'Unknown (Owner confirms)'}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    {lead.shopSlug && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedShop(lead.shopSlug!);
+                                          setChatMode('quote');
+                                          setInput(`Quote from ${lead.shopName}: `);
+                                          textareaRef.current?.focus();
+                                        }}
+                                        className="rounded-lg bg-carbon-900 px-3 py-1.5 text-[11px] font-semibold text-brand-amber hover:bg-carbon-800"
+                                      >
+                                        Quote this shop
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <div className="border-b border-stone-200 px-3 pb-3">
+                                    <SuppliersMap
+                                      rows={[lead]}
+                                      userCoords={userCoords}
+                                      focusedKey={lead.shopSlug || lead.shopName}
+                                      onQuoteShop={(r) => {
+                                        if (!r.shopSlug) return;
+                                        setSelectedShop(r.shopSlug);
+                                        setChatMode('quote');
+                                        setInput(`Quote from ${r.shopName}: `);
+                                        textareaRef.current?.focus();
+                                      }}
+                                    />
+                                  </div>
+
+                                  <div className="divide-y divide-stone-100">
+                                    {rows.map((row, i) => (
+                                      <div
+                                        key={`${row.productName}-${row.unit}-${i}`}
+                                        className="flex items-center justify-between gap-3 px-4 py-2.5"
+                                      >
+                                        <div className="flex min-w-0 items-center gap-3">
+                                          <span className="font-mono text-[10px] font-bold text-ink-400">
+                                            #{i + 1}
+                                          </span>
+                                          {(row.productImageUrl || row.shopPhotoUrl) && (
+                                            // eslint-disable-next-line @next/next/no-img-element
+                                            <img
+                                              src={row.productImageUrl || row.shopPhotoUrl!}
+                                              alt={row.productName}
+                                              className="h-10 w-12 shrink-0 rounded-lg border border-stone-200 object-cover"
+                                            />
+                                          )}
+                                          <div className="min-w-0">
+                                            <p className="truncate text-xs font-semibold text-carbon-900">
+                                              {row.productName}
+                                            </p>
+                                            <p className="font-mono text-[10px] text-ink-500">
+                                              {row.unit}
+                                            </p>
+                                          </div>
+                                        </div>
+                                        <div className="shrink-0 text-right">
+                                          <p className="font-mono text-sm font-bold text-carbon-900">
+                                            {formatEtb(row.priceEtb)}
+                                          </p>
+                                          <span
+                                            className={`inline-block rounded-full px-2 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                                              row.inStock
+                                                ? 'bg-emerald-50 text-emerald-700'
+                                                : 'bg-red-50 text-red-700'
+                                            }`}
+                                          >
+                                            {row.inStock
+                                              ? typeof row.stockQty === 'number'
+                                                ? `In Stock (${row.stockQty})`
+                                                : 'In Stock'
+                                              : 'Out of Stock'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+
+                                  {mapsUrl && (
+                                    <div className="border-t border-stone-100 bg-stone-50 px-4 py-2 text-[11px]">
+                                      <a
+                                        href={mapsUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-semibold text-carbon-900 underline underline-offset-2 hover:text-brand-amber-dark"
+                                      >
+                                        View exact location on map →
+                                      </a>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <div className="mt-3 space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-500">
+                                    {rows.length} Supplier Result{rows.length === 1 ? '' : 's'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowMaps((prev) => !prev)}
+                                    className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-carbon-900 transition-colors hover:bg-stone-100"
+                                  >
+                                    {showMaps ? 'Hide Map' : 'Show Map'}
+                                  </button>
+                                </div>
+                                {showMaps && (
+                                  <SuppliersMap
+                                    rows={rows}
+                                    userCoords={userCoords}
+                                    focusedKey={focusedPinByMsg[msg.id] ?? null}
+                                    onSelectShop={(r) => {
+                                      const key = r.shopSlug || r.shopName;
+                                      setFocusedPinByMsg((prev) => ({
+                                        ...prev,
+                                        [msg.id]: key,
+                                      }));
+                                    }}
+                                    onQuoteShop={(r) => {
+                                      if (!r.shopSlug) return;
+                                      setSelectedShop(r.shopSlug);
+                                      setChatMode('quote');
+                                      setInput(`Quote ${r.productName} from ${r.shopName}`);
+                                      textareaRef.current?.focus();
+                                    }}
+                                  />
+                                )}
+                                {rows.map((row, i) => {
+                                  const hasCoords =
+                                    typeof row.latitude === 'number' &&
+                                    typeof row.longitude === 'number';
+                                  const mapsUrl = hasCoords
+                                    ? `https://www.openstreetmap.org/?mlat=${row.latitude}&mlon=${row.longitude}#map=15/${row.latitude}/${row.longitude}`
+                                    : null;
+                                  const pinKey = row.shopSlug || row.shopName;
+                                  const isPinActive = focusedPinByMsg[msg.id] === pinKey;
+
+                                  return (
+                                    <div
+                                      key={i}
+                                      className={`overflow-hidden rounded-2xl border bg-white shadow-xs transition-colors ${
+                                        isPinActive
+                                          ? 'border-carbon-900 ring-2 ring-brand-amber/30'
+                                          : 'border-stone-200'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+                                        <div className="flex items-start gap-3">
+                                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-carbon-900 font-mono text-xs font-bold text-brand-amber">
+                                            #{i + 1}
+                                          </span>
+                                          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
+                                            {row.logoUrl ? (
+                                              // eslint-disable-next-line @next/next/no-img-element
+                                              <img
+                                                src={row.logoUrl}
+                                                alt={row.shopName}
+                                                className="h-full w-full object-cover"
+                                              />
+                                            ) : (
+                                              <StoreIcon className="h-5 w-5 text-carbon-800" />
+                                            )}
+                                          </div>
+                                          {(row.productImageUrl || row.shopPhotoUrl) && (
+                                            <div className="hidden h-12 w-16 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100 sm:block">
+                                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                                              <img
+                                                src={row.productImageUrl || row.shopPhotoUrl!}
+                                                alt={row.productName}
+                                                className="h-full w-full object-cover"
+                                              />
+                                            </div>
+                                          )}
+                                          <div>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <p className="font-display text-sm font-bold text-carbon-900">
+                                                {row.shopName}
+                                              </p>
+                                              {row.planTier === 'ENTERPRISE' && (
+                                                <span className="rounded-full bg-carbon-900 px-2 py-0.5 font-mono text-[9px] font-bold text-brand-amber">
+                                                  Top 10%
+                                                </span>
+                                              )}
+                                              {row.planTier === 'PRO' && (
+                                                <span className="rounded-full bg-brand-amber-soft px-2 py-0.5 font-mono text-[9px] font-bold text-brand-amber-dark">
+                                                  Top 25%
+                                                </span>
+                                              )}
+                                              {row.isCheapest && rows.length > 1 && (
+                                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[9px] font-bold text-emerald-800">
+                                                  Cheapest
+                                                </span>
+                                              )}
+                                            </div>
+                                            <p className="text-xs text-ink-600">
+                                              {row.productName} ·{' '}
+                                              <span className="font-mono">{row.unit}</span>
+                                            </p>
+                                            <p className="mt-0.5 text-[11px] text-ink-500">
+                                              {row.address || row.location || 'Location pending'}
+                                              {typeof row.distanceKm === 'number' && (
+                                                <span className="ml-1.5 font-mono font-semibold text-emerald-700">
+                                                  · {row.distanceKm} km away
+                                                </span>
+                                              )}
+                                            </p>
+                                          </div>
+                                        </div>
+
+                                        <div className="text-right">
+                                          <p className="font-mono text-base font-bold text-carbon-900">
+                                            {formatEtb(row.priceEtb)}
+                                          </p>
+                                          {typeof row.deltaFromLowestEtb === 'number' &&
+                                            row.deltaFromLowestEtb > 0 && (
+                                              <p className="font-mono text-[10px] text-ink-500">
+                                                +{formatEtb(row.deltaFromLowestEtb)} vs lowest
+                                              </p>
+                                            )}
+                                          <span
+                                            className={`mt-1 inline-block rounded-full px-2 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                                              row.inStock
+                                                ? 'bg-emerald-50 text-emerald-700'
+                                                : 'bg-red-50 text-red-700'
+                                            }`}
+                                          >
+                                            {row.inStock
+                                              ? typeof row.stockQty === 'number'
+                                                ? `In Stock (${row.stockQty})`
+                                                : 'In Stock'
+                                              : 'Out of Stock'}
+                                          </span>
+                                          <p className="mt-1 font-mono text-[10px] text-ink-500">
+                                            Delivery:{' '}
+                                            {row.deliveryFeeLabel ?? 'Unknown (Owner confirms)'}
+                                          </p>
+                                          {typeof row.estimatedDeliveredTotalEtb === 'number' && (
+                                            <p
+                                              className={`mt-0.5 font-mono text-[10px] font-bold ${
+                                                row.isBestDelivered
+                                                  ? 'text-emerald-700'
+                                                  : 'text-carbon-800'
+                                              }`}
+                                            >
+                                              Delivered: {formatEtb(row.estimatedDeliveredTotalEtb)}
+                                              {row.isBestDelivered ? ' (Best)' : ''}
+                                            </p>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 bg-stone-50 px-4 py-2 text-[11px]">
+                                        <div className="flex flex-wrap items-center gap-3">
+                                          {hasCoords && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setFocusedPinByMsg((prev) => ({
+                                                  ...prev,
+                                                  [msg.id]: pinKey,
+                                                }))
+                                              }
+                                              className="inline-flex items-center gap-1 font-semibold text-carbon-900 hover:text-brand-amber-dark"
+                                            >
+                                              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-carbon-900 font-mono text-[8px] font-bold text-brand-amber">
+                                                {i + 1}
+                                              </span>
+                                              {isPinActive ? 'Pinned on map' : 'Show pin on map'}
+                                            </button>
+                                          )}
+                                          {mapsUrl ? (
+                                            <a
+                                              href={mapsUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="font-medium text-ink-600 underline underline-offset-2 hover:text-carbon-900"
+                                            >
+                                              Open exact pin →
+                                            </a>
+                                          ) : (
+                                            <span className="text-ink-500">
+                                              Map pin not set yet
+                                            </span>
+                                          )}
+                                        </div>
+                                        {row.shopSlug && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setSelectedShop(row.shopSlug!);
+                                              setChatMode('quote');
+                                              setInput(`Quote ${row.productName} from ${row.shopName}`);
+                                            }}
+                                            className="rounded-lg bg-carbon-900 px-2.5 py-1 font-semibold text-brand-amber hover:bg-carbon-800"
+                                          >
+                                            Quote this shop
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
+
+                        {msg.assistantResponse?.followUpSuggestions &&
+                          msg.assistantResponse.followUpSuggestions.length > 0 && (
+                            <div className="mt-3 flex flex-wrap gap-1.5">
+                              {msg.assistantResponse.followUpSuggestions.map((s) => (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  onClick={() => void sendTextQuote(s, 'ask')}
+                                  className="rounded-full border border-stone-200 bg-white px-3 py-1 text-[11px] font-medium text-ink-700 transition-colors hover:border-carbon-900 hover:bg-stone-50 hover:text-carbon-900"
+                                >
+                                  {s}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                        {msg.assistantResponse &&
+                          !msg.assistantResponse.onTopic && (
+                            <span className="mt-2 inline-flex rounded-full bg-amber-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                              Shop-only guardrail active
+                            </span>
+                          )}
 
                         <div className="mt-2 flex items-center gap-1.5">
                           <CopyButton text={msg.text} />
@@ -1129,16 +2273,16 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
 
                 {sending && (
                   <div className="animate-waga-fade-up flex items-center gap-3.5">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-900 text-white">
-                      <SparklesIcon className="h-4 w-4 animate-pulse" />
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-carbon-900 font-display text-xs font-bold text-brand-amber">
+                      W
                     </div>
                     <div className="flex items-center gap-2 text-xs font-medium text-ink-500">
                       <span className="flex gap-1">
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-navy-700 [animation-delay:-0.2s]" />
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-navy-700 [animation-delay:-0.1s]" />
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-navy-700" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-amber [animation-delay:-0.2s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-amber [animation-delay:-0.1s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-amber" />
                       </span>
-                      Extracting items &amp; checking live shop prices…
+                      Searching suppliers and calculating prices...
                     </div>
                   </div>
                 )}
@@ -1147,8 +2291,8 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
               </div>
             </main>
 
-            {/* Docked Floating Bottom Composer */}
-            <div className="shrink-0 bg-gradient-to-t from-white via-white to-white/80 px-4 pb-4 pt-2 sm:px-6">
+            {/* Flat Seamless Bottom Composer Dock (no white gradient) */}
+            <div className="shrink-0 border-t border-stone-200/70 bg-[#f9f6f0] px-4 pt-3 pb-4 sm:px-6">
               {composer}
             </div>
           </>

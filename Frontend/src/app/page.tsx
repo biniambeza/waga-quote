@@ -1,23 +1,19 @@
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import { HeroSection } from '@/components/landing/HeroSection';
-import { ServicesSection } from '@/components/landing/ServicesSection';
-import { QuotePreviewBanner } from '@/components/landing/QuotePreviewBanner';
-import { MaterialGrid } from '@/components/landing/MaterialGrid';
-import { ComparisonSection } from '@/components/landing/ComparisonSection';
-import { CtaBanner } from '@/components/landing/CtaBanner';
+import { AboutAndHowItWorks } from '@/components/landing/AboutAndHowItWorks';
+import { PricingSection } from '@/components/landing/PricingSection';
+import { FaqSection } from '@/components/landing/FaqSection';
 
 export default function HomePage() {
   return (
-    <div className="flex min-h-screen flex-col bg-stone-50">
+    <div className="flex min-h-screen flex-col bg-white">
       <Navbar />
       <main className="flex-1">
         <HeroSection />
-        <ServicesSection />
-        <QuotePreviewBanner />
-        <MaterialGrid />
-        <ComparisonSection />
-        <CtaBanner />
+        <AboutAndHowItWorks />
+        <PricingSection />
+        <FaqSection />
       </main>
       <Footer />
     </div>

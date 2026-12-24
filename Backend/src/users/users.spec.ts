@@ -32,6 +32,7 @@ function makeUser(overrides: Partial<SafeUser> = {}): SafeUser {
     role: 'USER',
     isActive: true,
     isEmailVerified: true,
+    mustChangePassword: false,
     shopId: null,
     createdAt: new Date('2026-12-24T00:00:00.000Z'),
     updatedAt: new Date('2026-12-24T00:00:00.000Z'),

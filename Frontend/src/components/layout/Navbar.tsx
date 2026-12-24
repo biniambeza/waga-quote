@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { clearAuthSession, getStoredUser } from '@/lib/auth';
 import type { AuthUser } from '@/lib/types';
@@ -10,15 +10,18 @@ import { ButtonLink } from '@/components/ui/Button';
 import { ArrowRightIcon, CloseIcon, LogOutIcon, MenuIcon } from '@/components/ui/Icons';
 
 const LINKS = [
-  { label: 'AI Quote', href: '/chat' },
-  { label: 'Suppliers', href: '/#materials' },
-  { label: 'How AI Works', href: '/#how-it-works' },
-  { label: 'Track Order', href: '/order' },
+  { label: 'About', href: '/#about' },
+  { label: 'How It Works', href: '/#how-it-works' },
+  { label: 'Pricing', href: '/#pricing' },
+  { label: 'FAQ', href: '/#faq' },
 ];
 
 export function Navbar() {
   const router = useRouter();
+  const pathname = usePathname();
+  const isHome = pathname === '/';
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
 
   useEffect(() => {
@@ -32,6 +35,17 @@ export function Navbar() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isHome) {
+      setScrolled(true);
+      return;
+    }
+    const onScroll = () => setScrolled(window.scrollY > 40);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [isHome]);
+
   function handleLogout() {
     clearAuthSession();
     setMenuOpen(false);
@@ -39,7 +53,17 @@ export function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-50 border-b border-white/10 bg-carbon-950/95 backdrop-blur-md">
+    <header
+      className={`z-50 w-full transition-colors duration-200 ${
+        isHome
+          ? `fixed top-0 left-0 right-0 ${
+              scrolled || menuOpen
+                ? 'border-b border-white/10 bg-carbon-950/95 backdrop-blur-md'
+                : 'border-b border-white/10 bg-transparent'
+            }`
+          : 'sticky top-0 border-b border-white/10 bg-carbon-950/95 backdrop-blur-md'
+      }`}
+    >
       <div className="mx-auto flex h-17 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <BrandLogo inverted />
 
@@ -81,7 +105,7 @@ export function Navbar() {
                 Sign In
               </Link>
               <ButtonLink href="/register" variant="amber" size="sm">
-                Register Shop
+                Create Account
                 <ArrowRightIcon className="h-3.5 w-3.5" />
               </ButtonLink>
             </>
@@ -136,7 +160,7 @@ export function Navbar() {
                   Sign In
                 </ButtonLink>
                 <ButtonLink href="/register" variant="amber" className="w-full">
-                  Register Shop
+                  Create Account
                   <ArrowRightIcon className="h-4 w-4" />
                 </ButtonLink>
               </>

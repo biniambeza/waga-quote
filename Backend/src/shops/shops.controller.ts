@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { CurrentUser } from '../users/decorators/current-user.decorator.js';
 import { Public } from '../users/decorators/public.decorator.js';
@@ -17,6 +18,28 @@ import {
   type UpdateShopInput,
   type UpsertProductInput,
 } from './shops.service.js';
+
+function parseImageUrl(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string') {
+    throw new BadRequestException(`${field} must be a string.`);
+  }
+  const trimmed = value.trim();
+  const allowed =
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/png;base64,') ||
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/webp;base64,');
+  if (!allowed) {
+    throw new BadRequestException(`${field} must be a valid image URL or base64 image.`);
+  }
+  if (trimmed.length > 3_500_000) {
+    throw new BadRequestException(`${field} image is too large (max ~2.5 MB).`);
+  }
+  return trimmed;
+}
 
 function parseProductInput(
   body: unknown,
@@ -39,6 +62,10 @@ function parseProductInput(
       throw new BadRequestException('nameAm is required.');
     }
     out.nameAm = obj.nameAm.trim();
+  }
+  if (obj.sku !== undefined) {
+    out.sku =
+      obj.sku === null ? null : String(obj.sku).trim() || null;
   }
   if (!partial || obj.unit !== undefined) {
     if (typeof obj.unit !== 'string' || !obj.unit.trim()) {
@@ -74,6 +101,36 @@ function parseProductInput(
     }
     out.price = Math.round(num * 100) / 100;
   }
+  if (obj.stockQty !== undefined) {
+    if (obj.stockQty === null || obj.stockQty === '') {
+      out.stockQty = null;
+    } else {
+      const qty = Math.floor(Number(obj.stockQty));
+      if (!Number.isFinite(qty) || qty < 0) {
+        throw new BadRequestException('stockQty must be null or a non-negative integer.');
+      }
+      out.stockQty = qty;
+    }
+  }
+  if (obj.inStock !== undefined) {
+    if (typeof obj.inStock !== 'boolean') {
+      throw new BadRequestException('inStock must be a boolean.');
+    }
+    out.inStock = obj.inStock;
+  }
+  if (obj.photoUrl !== undefined) {
+    out.photoUrl = parseImageUrl(obj.photoUrl, 'photoUrl');
+  }
+  if (obj.photoUrls !== undefined) {
+    if (!Array.isArray(obj.photoUrls) || obj.photoUrls.length > 5) {
+      throw new BadRequestException(
+        'photoUrls must be an array of at most 5 product images.',
+      );
+    }
+    out.photoUrls = obj.photoUrls
+      .map((item, idx) => parseImageUrl(item, `photoUrls[${idx}]`))
+      .filter((u): u is string => typeof u === 'string' && u.length > 0);
+  }
 
   return out;
 }
@@ -95,9 +152,50 @@ function parseUpdateShopInput(body: unknown): UpdateShopInput {
     out.nameAm =
       obj.nameAm === null ? null : String(obj.nameAm).trim() || null;
   }
+  if (obj.description !== undefined) {
+    out.description =
+      obj.description === null ? null : String(obj.description).trim() || null;
+  }
   if (obj.location !== undefined) {
     out.location =
       obj.location === null ? null : String(obj.location).trim() || null;
+  }
+  if (obj.address !== undefined) {
+    out.address =
+      obj.address === null ? null : String(obj.address).trim() || null;
+  }
+  if (obj.latitude !== undefined) {
+    if (obj.latitude === null || obj.latitude === '') {
+      out.latitude = null;
+    } else {
+      const lat = Number(obj.latitude);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+        throw new BadRequestException('latitude must be between -90 and 90.');
+      }
+      out.latitude = lat;
+    }
+  }
+  if (obj.longitude !== undefined) {
+    if (obj.longitude === null || obj.longitude === '') {
+      out.longitude = null;
+    } else {
+      const lng = Number(obj.longitude);
+      if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+        throw new BadRequestException('longitude must be between -180 and 180.');
+      }
+      out.longitude = lng;
+    }
+  }
+  if (obj.logoUrl !== undefined) {
+    out.logoUrl = parseImageUrl(obj.logoUrl, 'logoUrl');
+  }
+  if (obj.photoUrls !== undefined) {
+    if (!Array.isArray(obj.photoUrls) || obj.photoUrls.length > 5) {
+      throw new BadRequestException('photoUrls must be an array of at most 5 images.');
+    }
+    out.photoUrls = obj.photoUrls
+      .map((item, idx) => parseImageUrl(item, `photoUrls[${idx}]`))
+      .filter((u): u is string => typeof u === 'string' && u.length > 0);
   }
   if (obj.deliveryFee !== undefined) {
     if (obj.deliveryFee === null || obj.deliveryFee === '') {
@@ -134,8 +232,43 @@ export class ShopsController {
 
   @Get('me/dashboard')
   @Roles('SHOP_OWNER', 'ADMIN')
-  getMyDashboard(@CurrentUser() actor: SafeUser) {
-    return this.shopsService.getMyDashboard(actor);
+  getMyDashboard(
+    @CurrentUser() actor: SafeUser,
+    @Query('shopId') shopId?: string,
+  ) {
+    return this.shopsService.getMyDashboard(actor, shopId);
+  }
+
+  @Get('me/pricing-advisor')
+  @Roles('SHOP_OWNER', 'ADMIN')
+  getPricingAdvisor(
+    @CurrentUser() actor: SafeUser,
+    @Query('shopId') shopId?: string,
+  ) {
+    return this.shopsService.getPricingAdvisor(actor, shopId);
+  }
+
+  @Patch('me/credentials')
+  @Roles('SHOP_OWNER', 'ADMIN')
+  updateShopCredentials(
+    @CurrentUser() actor: SafeUser,
+    @Query('shopId') shopId: string | undefined,
+    @Body() body: unknown,
+  ) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('Request body must be a JSON object.');
+    }
+    const obj = body as Record<string, unknown>;
+    if (typeof obj.newPassword !== 'string') {
+      throw new BadRequestException('newPassword is required.');
+    }
+    return this.shopsService.updateShopCredentials(actor, shopId, {
+      currentPassword:
+        typeof obj.currentPassword === 'string'
+          ? obj.currentPassword
+          : undefined,
+      newPassword: obj.newPassword,
+    });
   }
 
   @Patch('me')
@@ -151,6 +284,27 @@ export class ShopsController {
       actor,
       parseProductInput(body, false) as UpsertProductInput,
     );
+  }
+
+  @Post('me/products/bulk')
+  @Roles('SHOP_OWNER', 'ADMIN')
+  bulkCreateProducts(@CurrentUser() actor: SafeUser, @Body() body: unknown) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('Request body must be a JSON object.');
+    }
+    const obj = body as Record<string, unknown>;
+    if (!Array.isArray(obj.products)) {
+      throw new BadRequestException('products must be an array.');
+    }
+    const parsed = obj.products.map((row, idx) => {
+      try {
+        return parseProductInput(row, false) as UpsertProductInput;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Invalid row.';
+        throw new BadRequestException(`Row ${idx + 1}: ${msg}`);
+      }
+    });
+    return this.shopsService.bulkCreateProducts(actor, parsed);
   }
 
   @Patch('me/products/:productId')

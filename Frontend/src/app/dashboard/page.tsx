@@ -1,21 +1,23 @@
 import type { Metadata } from 'next';
-import { Navbar } from '@/components/layout/Navbar';
-import { Footer } from '@/components/layout/Footer';
+import { Suspense } from 'react';
 import { OwnerDashboard } from '@/components/dashboard/OwnerDashboard';
 
 export const metadata: Metadata = {
-  title: 'Shop Dashboard — Waga Quote',
-  description: 'Manage your shop price list, escalations, and customer orders.',
+  title: 'Supplier Dashboard — WagaQuote',
+  description:
+    'Manage multiple construction shops, products, stock, AI quotes, orders, plans, and security.',
 };
 
 export default function DashboardPage() {
   return (
-    <div className="flex min-h-screen flex-col bg-ice-50/40">
-      <Navbar />
-      <main className="flex-1">
-        <OwnerDashboard />
-      </main>
-      <Footer />
-    </div>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-stone-50 text-sm text-ink-500">
+          Loading dashboard…
+        </div>
+      }
+    >
+      <OwnerDashboard />
+    </Suspense>
   );
 }

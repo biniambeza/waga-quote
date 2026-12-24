@@ -7,15 +7,7 @@ import { api, ApiError } from '@/lib/api';
 import { setAuthSession } from '@/lib/auth';
 import type { AuthResponse } from '@/lib/types';
 import { OtpVerificationStep } from '@/components/auth/OtpVerificationStep';
-import { Button } from '@/components/ui/Button';
-import {
-  ArrowRightIcon,
-  EyeIcon,
-  EyeOffIcon,
-  LockIcon,
-  MailIcon,
-  StoreIcon,
-} from '@/components/ui/Icons';
+import { EyeIcon, EyeOffIcon, LockIcon, MailIcon } from '@/components/ui/Icons';
 
 export function LoginForm() {
   const router = useRouter();
@@ -33,11 +25,7 @@ export function LoginForm() {
 
   function completeLogin(res: AuthResponse) {
     setAuthSession(res.accessToken, res.user);
-    if (res.user.role === 'SHOP_OWNER' || res.user.role === 'ADMIN') {
-      router.push('/dashboard');
-    } else {
-      router.push('/chat');
-    }
+    router.push('/chat');
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -103,22 +91,18 @@ export function LoginForm() {
   }
 
   return (
-    <div className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-[var(--shadow-card)]">
-      {/* Bold safety-amber top accent bar */}
-      <div className="h-1.5 w-full bg-gradient-to-r from-carbon-900 via-brand-amber to-brand-copper" />
+    <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white">
+      <div className="h-1 w-full bg-brand-amber" />
 
       <div className="p-7 sm:p-9">
-        <div className="flex items-center gap-2">
-          <span className="rounded-md bg-brand-amber-soft px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-brand-amber-dark">
-            Access Portal
-          </span>
-        </div>
-
-        <h1 className="mt-3 font-display text-3xl font-bold tracking-tight text-carbon-900">
+        <p className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-brand-amber-dark">
           Sign In
+        </p>
+        <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-carbon-900">
+          Welcome back
         </h1>
         <p className="mt-1.5 text-sm text-ink-600">
-          Shop owners open their dedicated dashboard. Buyers access saved quote history.
+          Sign in to your account to manage quotes or register and run a shop.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-7 space-y-5" noValidate>
@@ -138,8 +122,8 @@ export function LoginForm() {
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@addisbuild.local"
-                className="w-full rounded-xl border border-stone-300 bg-stone-50 py-2.5 pl-10 pr-4 text-sm text-carbon-900 placeholder:text-ink-500/70 transition-all focus:border-brand-amber-dark focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-amber/25"
+                placeholder="you@example.com"
+                className="w-full rounded-xl border border-stone-300 bg-stone-50 py-3 pl-10 pr-4 text-sm text-carbon-900 placeholder:text-ink-400 transition-colors focus:border-carbon-900 focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -160,8 +144,8 @@ export function LoginForm() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full rounded-xl border border-stone-300 bg-stone-50 py-2.5 pl-10 pr-11 text-sm text-carbon-900 placeholder:text-ink-500/70 transition-all focus:border-brand-amber-dark focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-amber/25"
+                placeholder="Enter your password"
+                className="w-full rounded-xl border border-stone-300 bg-stone-50 py-3 pl-10 pr-11 text-sm text-carbon-900 placeholder:text-ink-400 transition-colors focus:border-carbon-900 focus:bg-white focus:outline-none"
               />
               <button
                 type="button"
@@ -187,35 +171,28 @@ export function LoginForm() {
             </div>
           )}
 
-          <Button
+          <button
             type="submit"
-            variant="amber"
-            size="lg"
-            className="w-full"
             disabled={submitting}
+            className="w-full rounded-xl bg-brand-amber px-5 py-3 text-sm font-bold text-carbon-950 transition-colors hover:bg-brand-amber-dark hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting ? 'Signing in…' : 'Sign In'}
-            {!submitting && <ArrowRightIcon className="h-4 w-4" />}
-          </Button>
+            {submitting ? 'Signing in...' : 'Sign In'}
+          </button>
         </form>
 
-        <div className="mt-6 border-t border-stone-200 pt-5">
-          <Link
-            href="/register"
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-carbon-900/15 bg-stone-100 px-4 py-2.5 text-xs font-bold text-carbon-900 transition-colors hover:border-carbon-900 hover:bg-carbon-900 hover:text-white"
-          >
-            <StoreIcon className="h-4 w-4 text-brand-amber-dark" />
-            New supplier? Register your construction shop →
-          </Link>
-
-          <p className="mt-3 text-center text-xs text-ink-500">
-            Just need a quick quote?{' '}
+        <div className="mt-6 space-y-3 border-t border-stone-200 pt-5 text-center text-xs text-ink-600">
+          <p>
+            Don&apos;t have an account?{' '}
             <Link
-              href="/chat"
+              href="/register"
               className="font-semibold text-carbon-900 underline underline-offset-4 hover:text-brand-amber-dark"
             >
-              Open AI Quote Chat as guest
+              Create account
             </Link>
+          </p>
+          <p className="text-[11px] text-ink-500">
+            Want to register a shop? Sign in first, then add your shop from your
+            dashboard.
           </p>
         </div>
       </div>
