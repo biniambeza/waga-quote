@@ -517,6 +517,15 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     const trimmed = text.trim();
     if (!trimmed || sending) return;
 
+    const lastAgent = [...messages]
+      .reverse()
+      .find((m) => m.sender === 'agent' && m.response);
+    const pendingClarification =
+      lastAgent?.response?.status === 'NEEDS_CLARIFICATION' &&
+      lastAgent.response.quote?.rawRequest
+        ? lastAgent.response.quote.rawRequest
+        : null;
+
     setMessages((prev) => [
       ...prev,
       { id: `u-${Date.now()}`, sender: 'user', text: trimmed },
@@ -526,10 +535,18 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     setMicError(null);
 
     try {
-      const response = await api.createQuote({
-        request: trimmed,
-        shopSlug: selectedShop,
-      });
+      const response = await api.createQuote(
+        pendingClarification
+          ? {
+              request: pendingClarification,
+              clarifications: [trimmed],
+              shopSlug: selectedShop,
+            }
+          : {
+              request: trimmed,
+              shopSlug: selectedShop,
+            },
+      );
       setMessages((prev) => [
         ...prev,
         {
