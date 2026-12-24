@@ -177,7 +177,7 @@ function OrderConfirmPanel({ quoteId }: { quoteId: string }) {
             {order.referenceCode}
           </span>
           <Link
-            href="/order"
+            href={`/order?code=${encodeURIComponent(order.referenceCode)}`}
             className="ml-auto inline-flex items-center gap-1 font-semibold text-navy-900 underline underline-offset-4"
           >
             Track status <ArrowRightIcon className="h-3 w-3" />
