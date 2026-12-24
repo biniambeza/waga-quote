@@ -44,9 +44,16 @@ export function OrderLookup() {
   }, []);
 
   useEffect(() => {
-    if (initialCode) {
-      void lookupCode(initialCode);
-    }
+    if (!initialCode) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void lookupCode(initialCode);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [initialCode, lookupCode]);
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {

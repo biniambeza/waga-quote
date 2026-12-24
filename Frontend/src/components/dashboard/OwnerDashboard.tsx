@@ -169,16 +169,23 @@ export function OwnerDashboard() {
   }, []);
 
   useEffect(() => {
-    const stored = getStoredUser();
-    setUser(stored);
-    setCheckedAuth(true);
-    if (!stored) {
-      router.replace('/login');
-      return;
-    }
-    if (stored.role === 'SHOP_OWNER' || stored.role === 'ADMIN') {
-      void loadDashboard();
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const stored = getStoredUser();
+      setUser(stored);
+      setCheckedAuth(true);
+      if (!stored) {
+        router.replace('/login');
+        return;
+      }
+      if (stored.role === 'SHOP_OWNER' || stored.role === 'ADMIN') {
+        void loadDashboard();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadDashboard, router]);
 
   function showSaved(msg: string) {
