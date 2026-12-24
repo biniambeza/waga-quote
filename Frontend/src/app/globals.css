@@ -1,26 +1,105 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  /* Construction AI palette: Carbon Obsidian + Safety Amber + Warm Concrete */
+  --color-carbon-950: #0b0d10;
+  --color-carbon-900: #111419;
+  --color-carbon-800: #1b2028;
+  --color-carbon-700: #2a313d;
+
+  --color-brand-amber: #f59e0b;
+  --color-brand-amber-dark: #d97706;
+  --color-brand-amber-soft: #fef3c7;
+  --color-brand-copper: #ea580c;
+
+  --color-stone-50: #faf9f6;
+  --color-stone-100: #f3f1ec;
+  --color-stone-200: #e5e2d9;
+  --color-stone-300: #d1cdc0;
+
+  /* Compatibility mappings so /chat, /dashboard, /order inherit the new theme seamlessly */
+  --color-navy-950: #0b0d10;
+  --color-navy-900: #14181f;
+  --color-navy-800: #1f2530;
+  --color-navy-700: #d97706;
+
+  --color-ice-50: #f7f5f0;
+  --color-ice-100: #efece4;
+  --color-ice-200: #e2dfd5;
+
+  --color-ink-900: #111419;
+  --color-ink-700: #2d333f;
+  --color-ink-600: #4b5260;
+  --color-ink-500: #6b7280;
+
+  --color-amber-500: #d97706;
+  --color-emerald-600: #059669;
+
+  --font-sans: var(--font-inter), var(--font-noto-ethiopic), system-ui, sans-serif;
+  --font-serif: var(--font-space-grotesk), var(--font-noto-ethiopic), system-ui, sans-serif;
+  --font-display: var(--font-space-grotesk), var(--font-noto-ethiopic), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --font-ethiopic: var(--font-noto-ethiopic), var(--font-inter), sans-serif;
+
+  --shadow-card: 0 18px 44px -18px rgba(11, 13, 16, 0.22);
+  --shadow-soft: 0 8px 28px -12px rgba(11, 13, 16, 0.12);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: #faf9f6;
+  color: #111419;
+}
+
+.bg-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(17, 20, 25, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 20, 25, 0.045) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+.bg-dark-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.font-ethiopic {
+  font-family: var(--font-noto-ethiopic), var(--font-inter), sans-serif;
+}
+
+.font-display {
+  font-family: var(--font-space-grotesk), var(--font-noto-ethiopic), system-ui, sans-serif;
+}
+
+@keyframes waga-wave {
+  0%, 100% {
+    transform: scaleY(0.35);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@keyframes waga-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-waga-wave {
+  animation: waga-wave 0.9s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.animate-waga-fade-up {
+  animation: waga-fade-up 0.3s ease-out both;
 }

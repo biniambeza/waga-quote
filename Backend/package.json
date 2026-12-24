@@ -8,6 +8,9 @@
   "type": "module",
   "scripts": {
     "build": "nest build",
+    "db:generate": "prisma generate --config prisma7.config.ts",
+    "db:push": "prisma db push --config prisma7.config.ts",
+    "db:seed": "prisma db seed --config prisma7.config.ts",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
