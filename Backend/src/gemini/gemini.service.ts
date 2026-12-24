@@ -126,18 +126,77 @@ function validateExtractionPayload(
 
 @Injectable()
 export class GeminiService {
-  private getClient(): GoogleGenAI {
-    const apiKey = process.env.GEMINI_API_KEY;
+  private getApiKey(): string {
+    const apiKey =
+      process.env.OPENROUTER_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim();
     if (!apiKey || apiKey === 'your_gemini_api_key') {
       throw new ServiceUnavailableException(
-        'AI service is not configured right now. Please add a valid GEMINI_API_KEY and retry.',
+        'AI service is not configured right now. Please add a valid GEMINI_API_KEY or OPENROUTER_API_KEY and retry.',
       );
     }
-    return new GoogleGenAI({ apiKey });
+    return apiKey;
+  }
+
+  private isOpenRouterKey(apiKey: string): boolean {
+    return apiKey.startsWith('sk-or-');
+  }
+
+  private getClient(): GoogleGenAI {
+    return new GoogleGenAI({ apiKey: this.getApiKey() });
   }
 
   private getModel(): string {
     return process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  }
+
+  private async callOpenRouterChat(
+    apiKey: string,
+    prompt: string,
+    _jsonMode: boolean,
+  ): Promise<string> {
+    const configured = process.env.GEMINI_MODEL?.trim();
+    const candidates = configured
+      ? [configured.includes('/') ? configured : `google/${configured}`]
+      : [
+          'google/gemma-4-31b-it:free',
+          'google/gemma-4-26b-a4b-it:free',
+          'openrouter/free',
+        ];
+
+    let lastStatus = 503;
+    for (const model of candidates) {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.FRONTEND_URL ?? 'http://localhost:3000',
+          'X-Title': 'Waga Quote',
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          messages: [{ role: 'user', content: prompt }],
+        }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        return data.choices?.[0]?.message?.content ?? '';
+      }
+
+      lastStatus = res.status;
+      if (res.status !== 429 && res.status !== 404 && res.status !== 503) {
+        break;
+      }
+    }
+
+    throw new ServiceUnavailableException(
+      `AI service returned HTTP ${lastStatus}. Please retry in a moment.`,
+    );
   }
 
   async extractItems(
@@ -145,7 +204,7 @@ export class GeminiService {
     products: CatalogProductSummary[],
     clarifications?: string[],
   ): Promise<GeminiExtractionResult> {
-    const ai = this.getClient();
+    const apiKey = this.getApiKey();
     const validProductIds = new Set(products.map((p) => p.id));
 
     const catalogJson = JSON.stringify(
@@ -190,26 +249,24 @@ STRICT RULES:
   "summaryMessage": string
 }`;
 
-    try {
-      const response = await ai.models.generateContent({
-        model: this.getModel(),
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `${systemPrompt}\n\nShop catalog:\n${catalogJson}\n\nCustomer request:\n${userMessage}${extraContext}`,
-              },
-            ],
-          },
-        ],
-        config: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-        },
-      });
+    const prompt = `${systemPrompt}\n\nShop catalog:\n${catalogJson}\n\nCustomer request:\n${userMessage}${extraContext}`;
 
-      const text = response.text;
+    try {
+      let text: string | undefined;
+      if (this.isOpenRouterKey(apiKey)) {
+        text = await this.callOpenRouterChat(apiKey, prompt, true);
+      } else {
+        const ai = this.getClient();
+        const response = await ai.models.generateContent({
+          model: this.getModel(),
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          config: {
+            temperature: 0,
+            responseMimeType: 'application/json',
+          },
+        });
+        text = response.text;
+      }
       if (!text) {
         throw new UnprocessableEntityException(
           'AI returned an empty response. Please rephrase your request.',
