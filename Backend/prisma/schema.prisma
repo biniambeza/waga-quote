@@ -1,0 +1,73 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Shop {
+  id           String    @id @default(cuid())
+  slug         String    @unique
+  name         String
+  nameAm       String?
+  location     String?
+  deliveryFee  Float?
+  deliveryNote String?
+  createdAt    DateTime  @default(now())
+  products     Product[]
+  quotes       Quote[]
+  orders       Order[]
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  shopId         String
+  shop           Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  nameEn         String
+  nameAm         String
+  aliases        String[]
+  unit           String
+  unitAm         String?
+  price          Float
+  priceUpdatedAt DateTime @default(now())
+
+  @@index([shopId])
+}
+
+model Quote {
+  id          String   @id @default(cuid())
+  shopId      String
+  shop        Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  rawRequest  String
+  itemsJson   Json
+  subtotal    Float
+  deliveryFee Float?
+  total       Float?
+  validUntil  DateTime
+  status      String   @default("READY")
+  notes       String[]
+  createdAt   DateTime @default(now())
+  orders      Order[]
+
+  @@index([shopId])
+}
+
+model Order {
+  id              String   @id @default(cuid())
+  shopId          String
+  shop            Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  quoteId         String
+  quote           Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  referenceCode   String   @unique
+  deliveryMethod  String
+  status          String   @default("PENDING")
+  rejectionReason String?
+  customerNote    String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([shopId])
+  @@index([referenceCode])
+}
