@@ -91,6 +91,7 @@ export interface PaymentSummary {
   status: 'PENDING' | 'SUCCESS' | 'FAILED';
   provider: string;
   mode: 'chapa' | 'sandbox';
+  isTestMode?: boolean;
   checkoutUrl: string | null;
   shop: Pick<PublicShopSummary, 'id' | 'slug' | 'name' | 'location' | 'logoUrl'>;
   plan: SubscriptionPlan;

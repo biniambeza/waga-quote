@@ -127,7 +127,11 @@ export function ChapaCheckout() {
           </div>
           {summary && (
             <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-stone-200">
-              {summary.mode === 'chapa' ? 'Live Chapa' : 'Sandbox Demo'}
+              {summary.mode === 'chapa'
+                ? summary.isTestMode
+                  ? 'Chapa Test'
+                  : 'Live Chapa'
+                : 'Sandbox Demo'}
             </span>
           )}
         </div>
