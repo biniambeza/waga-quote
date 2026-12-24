@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Param,
   Post,
@@ -54,5 +55,21 @@ export class PaymentsController {
   @HttpCode(200)
   confirmSandbox(@Param('txRef') txRef: string) {
     return this.paymentsService.verifyAndActivatePayment(txRef, true);
+  }
+
+  @Public()
+  @Post('chapa/webhook')
+  @HttpCode(200)
+  webhook(
+    @Body() body: unknown,
+    @Headers('x-chapa-signature') signature?: string,
+  ) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { ok: true, ignored: true };
+    }
+    return this.paymentsService.handleChapaWebhook(
+      body as Record<string, unknown>,
+      signature,
+    );
   }
 }

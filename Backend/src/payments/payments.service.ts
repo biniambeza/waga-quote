@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { MailService } from '../mail/mail.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from '../users/services/password.service.js';
@@ -110,6 +110,14 @@ export class PaymentsService {
       const firstName = nameParts[0] || 'Shop';
       const lastName = params.lastName || nameParts.slice(1).join(' ') || 'Owner';
 
+      const safeDesc = `Monthly subscription for ${shop.name}`
+        .replace(/[^a-zA-Z0-9 ._-]/g, '')
+        .slice(0, 100);
+      const backendPublicUrl = process.env.BACKEND_PUBLIC_URL?.trim().replace(
+        /\/+$/,
+        '',
+      );
+
       const response = await fetch('https://api.chapa.co/v1/transaction/initialize', {
         method: 'POST',
         headers: {
@@ -124,9 +132,12 @@ export class PaymentsService {
           last_name: lastName,
           tx_ref: txRef,
           return_url: returnUrl,
+          ...(backendPublicUrl
+            ? { callback_url: `${backendPublicUrl}/payments/chapa/webhook` }
+            : {}),
           customization: {
-            title: `WagaQuote ${plan.name}`,
-            description: `Monthly subscription for ${shop.name}`.slice(0, 100),
+            title: 'WagaQuote Plan',
+            description: safeDesc,
           },
         }),
       });
@@ -330,5 +341,41 @@ export class PaymentsService {
       credentialsEmailed,
       deliveryMode,
     };
+  }
+
+  async handleChapaWebhook(
+    payload: Record<string, unknown>,
+    signature?: string,
+  ) {
+    const webhookSecret = process.env.CHAPA_WEBHOOK_SECRET?.trim();
+    if (webhookSecret && signature) {
+      const expected = createHmac('sha256', webhookSecret)
+        .update(JSON.stringify(payload))
+        .digest('hex');
+      if (signature !== expected) {
+        this.logger.warn('Rejected Chapa webhook with invalid signature.');
+        throw new BadRequestException('Invalid Chapa webhook signature.');
+      }
+    }
+
+    const txRef =
+      typeof payload.tx_ref === 'string'
+        ? payload.tx_ref.trim()
+        : typeof payload.trx_ref === 'string'
+          ? payload.trx_ref.trim()
+          : '';
+    if (!txRef) {
+      return { ok: true, ignored: true };
+    }
+
+    try {
+      await this.verifyAndActivatePayment(txRef, false);
+      return { ok: true, txRef };
+    } catch (error) {
+      this.logger.warn(
+        `Chapa webhook verification skipped for ${txRef}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { ok: false, txRef };
+    }
   }
 }
