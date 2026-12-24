@@ -86,7 +86,7 @@ export function PlanSelectionPage() {
         </div>
 
         {/* 3-Step Onboarding Progress Indicator */}
-        <div className="mt-8 grid grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="mt-6 grid grid-cols-3 gap-2 sm:mt-8 sm:gap-4">
           {[
             { num: '01', label: 'Shop Details', done: true, active: false },
             { num: '02', label: 'Choose Plan', done: false, active: true },

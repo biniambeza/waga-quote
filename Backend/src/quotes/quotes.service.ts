@@ -292,22 +292,45 @@ export class QuotesService {
       };
     });
 
+    // Smart pre-filtering: if the buyer explicitly names a registered neighborhood,
+    // send only matching shops to Gemini to keep prompts compact, fast, and accurate.
+    const queryLower = trimmed.toLowerCase();
+    const knownAreas = Array.from(
+      new Set(
+        snapshots
+          .map((s) => (s.location ?? '').split(',')[0].trim())
+          .filter((a) => a.length >= 3),
+      ),
+    );
+    const mentionedAreas = knownAreas.filter((area) =>
+      queryLower.includes(area.toLowerCase()),
+    );
+    const areaSnapshots =
+      mentionedAreas.length > 0
+        ? snapshots.filter((s) => {
+            const hay = `${s.location ?? ''} ${s.address ?? ''} ${s.name}`.toLowerCase();
+            return mentionedAreas.some((area) => hay.includes(area.toLowerCase()));
+          })
+        : snapshots;
+    const promptSnapshots = areaSnapshots.length > 0 ? areaSnapshots : snapshots;
+
     const aiResult = await this.geminiService.answerShopQuestion(
       trimmed,
-      snapshots,
+      promptSnapshots,
       history,
     );
 
-    // Enforce numeric budget caps deterministically (e.g. "less than 1200", "under 1500", "below 2000", "< 1200").
+    // Prefer structured queryMeta budget cap from Gemini, fallback to regex only if absent.
     const budgetMatch = trimmed.match(
       /(?:less\s+than|under|below|max|maximum|<=|<)\s*(\d[\d,]*(?:\.\d+)?)/i,
     );
-    const maxBudget = budgetMatch
-      ? Number(budgetMatch[1].replace(/,/g, ''))
-      : null;
-    const isInclusiveBudget = Boolean(
-      budgetMatch && /<=|max|maximum/i.test(budgetMatch[0]),
-    );
+    const maxBudget =
+      aiResult.queryMeta?.maxBudgetEtb ??
+      (budgetMatch ? Number(budgetMatch[1].replace(/,/g, '')) : null);
+    const isInclusiveBudget =
+      aiResult.queryMeta?.maxBudgetEtb != null
+        ? Boolean(aiResult.queryMeta.budgetInclusive)
+        : Boolean(budgetMatch && /<=|max|maximum/i.test(budgetMatch[0]));
 
     // Enrich AI comparison rows with exact verified DB fields (logo, photo, coords, delivery fee, distance, verified price).
     const enrichedRaw = aiResult.comparison
@@ -522,7 +545,9 @@ export class QuotesService {
           const qtyMatch = trimmed.match(
             /\b(\d{1,5})\s*(?:bags?|pcs?|pieces?|bars?|sheets?|quintals?|kuntals?|m3|m³|gallons?|kg|ከረጢት|ጆንያ|ኩንታል|ፍሬ)\b/i,
           );
-          const qty = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : 1;
+          const qty =
+            aiResult.queryMeta?.targetQuantity ??
+            (qtyMatch ? Math.max(1, Number(qtyMatch[1])) : 1);
           const total =
             typeof r.deliveryFeeEtb === 'number'
               ? Math.round(r.priceEtb * qty + r.deliveryFeeEtb)
@@ -818,9 +843,72 @@ export class QuotesService {
       longitude: number | null;
       planTier: string;
       quoteId: string;
+      matchedItemCount: number;
+      subtotal: number;
     }> = [];
 
+    const isUnitCompatible = (reqUnit: string | null, prodUnit: string) => {
+      if (!reqUnit) return true;
+      const r = reqUnit.toLowerCase();
+      const p = prodUnit.toLowerCase();
+      const reqIsQuintal = r.includes('quintal') || r.includes('kuntal') || r.includes('ኩንታል');
+      const prodIsQuintal = p.includes('quintal') || p.includes('kuntal') || p.includes('ኩንታል');
+      const reqIsBag = r.includes('bag') || r.includes('50') || r.includes('jonya') || r.includes('ከረጢት') || r.includes('ጆንያ');
+      const prodIsBag = p.includes('bag') || p.includes('50');
+      if (reqIsQuintal && prodIsBag) return false;
+      if (reqIsBag && prodIsQuintal) return false;
+      return true;
+    };
+
     for (const shop of targetShops) {
+      // Deterministically match extracted items against this shop's live DB catalog.
+      const matchedItems: Array<{
+        productId: string;
+        nameEn: string;
+        nameAm: string;
+        unit: string;
+        unitAm: string | null;
+        quantity: number;
+        unitPrice: number;
+        lineTotal: number;
+        priceUpdatedAt: string;
+      }> = [];
+
+      for (const reqItem of parsed.items ?? []) {
+        const needle = reqItem.itemText.toLowerCase();
+        const found = shop.products.find((p) => {
+          if (!isUnitCompatible(reqItem.unit, p.unit)) return false;
+          const nameMatch =
+            p.nameEn.toLowerCase() === needle ||
+            p.nameEn.toLowerCase().includes(needle) ||
+            needle.includes(p.nameEn.toLowerCase()) ||
+            p.nameAm.toLowerCase().includes(needle) ||
+            p.aliases.some((a) => needle.includes(a.toLowerCase()));
+          return nameMatch;
+        });
+
+        if (found) {
+          const qty = Math.max(1, Math.round(reqItem.quantity ?? 1));
+          matchedItems.push({
+            productId: found.id,
+            nameEn: found.nameEn,
+            nameAm: found.nameAm,
+            unit: found.unit,
+            unitAm: found.unitAm,
+            quantity: qty,
+            unitPrice: found.price,
+            lineTotal: Math.round(found.price * qty * 100) / 100,
+            priceUpdatedAt: found.priceUpdatedAt.toISOString(),
+          });
+        }
+      }
+
+      const subtotal = matchedItems.reduce((sum, i) => sum + i.lineTotal, 0);
+      const total =
+        subtotal > 0 && shop.deliveryFee !== null
+          ? subtotal + shop.deliveryFee
+          : null;
+
       const created = await this.prisma.quote.create({
         data: {
           shopId: shop.id,
@@ -828,16 +916,19 @@ export class QuotesService {
           rawRequest: parsed.correctedRequest,
           correctedRequest: parsed.correctedRequest,
           buyerEmail,
-          itemsJson: [] as unknown as Prisma.InputJsonValue,
-          subtotal: 0,
+          itemsJson: matchedItems as unknown as Prisma.InputJsonValue,
+          subtotal,
           deliveryFee: shop.deliveryFee,
-          total: null,
+          total,
           validUntil,
           status: 'READY',
           notes: [
             parsed.locationFilter
               ? `Sent to registered shops in ${parsed.locationFilter}.`
               : 'Sent to all registered shops on WagaQuote.',
+            ...(matchedItems.length > 0
+              ? [`Auto-matched ${matchedItems.length} item(s) from live shop catalog.`]
+              : []),
             ...(buyerEmail
               ? [`Buyer reply email: ${buyerEmail}`]
               : ['No buyer reply email was provided.']),
@@ -857,6 +948,8 @@ export class QuotesService {
         longitude: shop.longitude,
         planTier: shop.subscription?.plan.tier ?? 'STARTER',
         quoteId: created.id,
+        matchedItemCount: matchedItems.length,
+        subtotal,
       });
     }
 

@@ -189,7 +189,7 @@ export function SuppliersMap({
       </div>
 
       {/* Interactive tile map canvas */}
-      <div className="relative h-[240px] w-full overflow-hidden bg-stone-100 sm:h-[280px]">
+      <div className="relative h-[210px] w-full overflow-hidden bg-stone-100 sm:h-[280px]">
         <div className="absolute inset-0">
           {mapCalc.tiles.map((tile) => (
             // eslint-disable-next-line @next/next/no-img-element
@@ -263,7 +263,7 @@ export function SuppliersMap({
 
         {/* Selected pin info card */}
         {activeItem && (
-          <div className="absolute right-2.5 bottom-2.5 left-2.5 z-40 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white/95 p-2.5 shadow-lg backdrop-blur-sm sm:right-auto sm:max-w-sm">
+          <div className="absolute right-2 bottom-2 left-2 z-40 flex flex-col gap-2 rounded-xl border border-stone-200 bg-white/95 p-2.5 shadow-lg backdrop-blur-sm sm:right-auto sm:bottom-2.5 sm:left-2.5 sm:max-w-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-2.5">
               {activeItem.row.logoUrl && (
                 // eslint-disable-next-line @next/next/no-img-element

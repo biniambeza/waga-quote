@@ -112,6 +112,13 @@ export interface ComparisonWinnerSummary {
   estimatedQuantity: number | null;
 }
 
+export interface AssistantQueryMeta {
+  maxBudgetEtb: number | null;
+  budgetInclusive: boolean;
+  targetQuantity: number | null;
+  preferredArea: string | null;
+}
+
 export interface ShopAssistantAnswer {
   onTopic: boolean;
   mode:
@@ -124,6 +131,7 @@ export interface ShopAssistantAnswer {
   answer: string;
   comparison: ShopComparisonRow[];
   followUpSuggestions?: string[];
+  queryMeta?: AssistantQueryMeta;
   estimateRequests?: Array<{
     productName: string;
     unit: string;
@@ -257,11 +265,18 @@ function validateExtractionPayload(
   };
 }
 
+export interface BroadcastExtractedItem {
+  itemText: string;
+  quantity: number | null;
+  unit: string | null;
+}
+
 export interface QuoteBroadcastParseResult {
   correctedRequest: string;
   locationFilter: string | null;
   isValidQuote: boolean;
   reason?: string;
+  items: BroadcastExtractedItem[];
 }
 
 @Injectable()
@@ -273,18 +288,20 @@ export class GeminiService {
     knownLocations: string[],
   ): Promise<QuoteBroadcastParseResult> {
     const apiKey = this.getApiKey();
-    const prompt = `You are WagaQuote AI's spell-checker and quote cleaner.
+    const prompt = `You are WagaQuote AI's spell-checker, location detector, and item extractor.
 A buyer wants to broadcast a construction material quote request to suppliers.
 STRICT RULES:
-1. Fix ALL spelling errors, typos, abbreviations, and messy grammar in English or Amharic (e.g. "dangot simnto" -> "Dangote cement", "drba" -> "Derba", "rebr 12mm" -> "Rebar 12mm", "blkt" -> "Hollow concrete block", "ashw" -> "Washed river sand", "ttr" -> "Crushed gravel", "kality" -> "Kality", "20 jonya" -> "20 bags (50 kg)"). Keep the exact meaning, brands, units, and quantities. NEVER invent items or prices.
+1. Fix ALL spelling errors, typos, abbreviations, and messy grammar in English or Amharic (e.g. "dangot simnto" -> "Dangote OPC Cement", "drba" -> "Derba PPC Cement", "rebr 12mm" -> "Rebar 12mm", "blkt" -> "Hollow Concrete Block", "ashw" -> "Washed River Sand", "ttr" -> "Crushed Aggregate (Gravel 02)", "kality" -> "Kality", "20 jonya" -> "20 bags (50 kg)"). Keep the exact meaning, brands, units, and quantities. NEVER invent items or prices.
 2. Extract "locationFilter" ONLY if the buyer explicitly mentions a place/area/neighborhood (compare with known locations: ${JSON.stringify(knownLocations)}). Use the clean neighborhood name (e.g. "Kality", "Bole", "Merkato", "Megenagna"). Otherwise set "locationFilter": null.
-3. Set "isValidQuote": false ONLY if the message is a greeting ("hi", "selam"), random gibberish, or unrelated to construction materials.
-4. Return STRICT JSON ONLY:
+3. Extract each requested item into "items" with clean English name ("itemText"), numeric "quantity" (or null if unspecified), and strict "unit" (e.g. "50 kg bag", "quintal (100 kg)", "12 m bar", "piece", "m³", "sheet", "kg", "gallon (20L)"). Remember: "ጆንያ" (jonya) and "ከረጢት" mean "50 kg bag", strictly NOT "quintal (100 kg)".
+4. Set "isValidQuote": false ONLY if the message is a greeting ("hi", "selam"), random gibberish, or unrelated to construction materials.
+5. Return STRICT JSON ONLY:
 {
   "correctedRequest": string,
   "locationFilter": string | null,
   "isValidQuote": boolean,
-  "reason": string
+  "reason": string,
+  "items": [{ "itemText": string, "quantity": number | null, "unit": string | null }]
 }
 
 BUYER MESSAGE:
@@ -313,6 +330,27 @@ ${rawMessage}`;
         parsed.locationFilter.trim().toLowerCase() !== 'null'
           ? parsed.locationFilter.trim()
           : null;
+      const items: BroadcastExtractedItem[] = Array.isArray(parsed.items)
+        ? parsed.items
+            .filter(
+              (entry): entry is Record<string, unknown> =>
+                Boolean(entry && typeof entry === 'object'),
+            )
+            .map((entry) => ({
+              itemText: String(entry.itemText ?? '').trim(),
+              quantity:
+                typeof entry.quantity === 'number' &&
+                Number.isFinite(entry.quantity) &&
+                entry.quantity > 0
+                  ? entry.quantity
+                  : null,
+              unit:
+                typeof entry.unit === 'string' && entry.unit.trim()
+                  ? entry.unit.trim()
+                  : null,
+            }))
+            .filter((entry) => entry.itemText.length > 0)
+        : [];
       return {
         correctedRequest,
         locationFilter,
@@ -321,6 +359,7 @@ ${rawMessage}`;
           typeof parsed.reason === 'string' && parsed.reason.trim()
             ? parsed.reason.trim()
             : undefined,
+        items,
       };
     } catch (error) {
       this.logger.warn(
@@ -330,6 +369,7 @@ ${rawMessage}`;
         correctedRequest: rawMessage.trim(),
         locationFilter: null,
         isValidQuote: rawMessage.trim().length >= 3,
+        items: [],
       };
     }
   }
@@ -680,7 +720,13 @@ STRICT GUARDRAILS:
       "shopName": string
     }
   ],
-  "followUpSuggestions": [string, string, string]
+  "followUpSuggestions": [string, string, string],
+  "queryMeta": {
+    "maxBudgetEtb": number | null,
+    "budgetInclusive": boolean,
+    "targetQuantity": number | null,
+    "preferredArea": string | null
+  }
 }
 
 DATABASE SNAPSHOT (REAL SHOPS & PRODUCTS):
@@ -787,6 +833,35 @@ ${userMessage}`;
             ? 'I can only answer questions about construction material shops, products, prices, comparisons, and quotes on WagaQuote.'
             : 'Please rephrase your question about a shop or construction material.';
 
+      const rawMeta =
+        parsed.queryMeta && typeof parsed.queryMeta === 'object'
+          ? (parsed.queryMeta as Record<string, unknown>)
+          : null;
+      const queryMeta: AssistantQueryMeta = {
+        maxBudgetEtb:
+          rawMeta &&
+          typeof rawMeta.maxBudgetEtb === 'number' &&
+          Number.isFinite(rawMeta.maxBudgetEtb) &&
+          rawMeta.maxBudgetEtb > 0
+            ? rawMeta.maxBudgetEtb
+            : null,
+        budgetInclusive: Boolean(rawMeta?.budgetInclusive),
+        targetQuantity:
+          rawMeta &&
+          typeof rawMeta.targetQuantity === 'number' &&
+          Number.isFinite(rawMeta.targetQuantity) &&
+          rawMeta.targetQuantity > 0
+            ? Math.round(rawMeta.targetQuantity)
+            : null,
+        preferredArea:
+          rawMeta &&
+          typeof rawMeta.preferredArea === 'string' &&
+          rawMeta.preferredArea.trim() &&
+          rawMeta.preferredArea.trim().toLowerCase() !== 'null'
+            ? rawMeta.preferredArea.trim()
+            : null,
+      };
+
       return {
         onTopic,
         mode,
@@ -794,6 +869,7 @@ ${userMessage}`;
         comparison,
         estimateRequests,
         followUpSuggestions,
+        queryMeta,
       };
     } catch (error) {
       if (

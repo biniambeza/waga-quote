@@ -669,7 +669,7 @@ export function OwnerDashboard() {
     !unlockedShopIds.includes(data?.shop.id ?? '');
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-stone-100">
+    <div className="flex h-dvh w-full overflow-hidden bg-stone-100">
       <ShopLoginModal
         open={needsShopUnlock}
         shopName={data?.shop.name}

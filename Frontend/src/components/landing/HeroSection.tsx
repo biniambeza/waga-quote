@@ -20,7 +20,7 @@ export function HeroSection() {
       {/* Flat translucent dark overlay for clean readability (no gradient) */}
       <div aria-hidden="true" className="absolute inset-0 bg-carbon-950/68" />
 
-      <div className="relative mx-auto w-full max-w-6xl px-4 pb-24 pt-36 sm:px-6 md:pb-28 md:pt-40 lg:px-8">
+      <div className="relative mx-auto w-full max-w-6xl px-4 pb-16 pt-28 sm:px-6 sm:pb-24 sm:pt-36 md:pb-28 md:pt-40 lg:px-8">
         <div className="max-w-2xl">
           <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-amber">
             Addis Ababa · Construction Supply Network
@@ -37,16 +37,16 @@ export function HeroSection() {
             pin every yard on the map, and send clean quotes directly to shops.
           </p>
 
-          <div className="mt-9 flex flex-wrap items-center gap-3.5">
+          <div className="mt-8 flex flex-col gap-3 sm:mt-9 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5">
             <Link
               href="/chat"
-              className="inline-flex items-center justify-center rounded-xl bg-brand-amber px-7 py-3.5 text-sm font-bold text-carbon-950 transition-colors hover:bg-brand-amber-dark hover:text-white"
+              className="inline-flex w-full items-center justify-center rounded-xl bg-brand-amber px-7 py-3.5 text-sm font-bold text-carbon-950 transition-colors hover:bg-brand-amber-dark hover:text-white sm:w-auto"
             >
               Open Quote Chat
             </Link>
             <Link
               href="/login"
-              className="inline-flex items-center justify-center rounded-xl border border-white/30 bg-carbon-950/50 px-7 py-3.5 text-sm font-semibold text-white transition-colors hover:border-white hover:bg-carbon-950/80"
+              className="inline-flex w-full items-center justify-center rounded-xl border border-white/30 bg-carbon-950/50 px-7 py-3.5 text-sm font-semibold text-white transition-colors hover:border-white hover:bg-carbon-950/80 sm:w-auto"
             >
               Sign In
             </Link>
