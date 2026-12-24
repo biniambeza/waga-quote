@@ -412,6 +412,8 @@ export interface BroadcastShopItem {
   longitude: number | null;
   planTier: string;
   quoteId: string;
+  matchedItemCount?: number;
+  subtotal?: number;
 }
 
 export interface BroadcastQuoteResponse {

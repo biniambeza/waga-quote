@@ -1295,7 +1295,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
               className="max-h-40 w-full resize-none overflow-hidden bg-transparent px-4 pt-3 pb-1.5 font-ethiopic text-[15px] leading-relaxed text-carbon-900 placeholder:text-ink-400 focus:outline-none"
             />
             <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-1">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
                 <input
                   ref={imageInputRef}
                   type="file"
@@ -1308,7 +1308,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                   onClick={() => imageInputRef.current?.click()}
                   disabled={sending}
                   aria-label="Upload material list photo"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-carbon-900 transition-colors hover:bg-stone-100 disabled:opacity-50"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-carbon-900 transition-colors hover:bg-stone-100 disabled:opacity-50"
                 >
                   Photo
                 </button>
@@ -1317,40 +1317,42 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                   onClick={() => void startRecording()}
                   disabled={sending}
                   aria-label="Record voice request"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-semibold text-carbon-900 transition-colors hover:bg-stone-100 disabled:opacity-50"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-stone-200 bg-stone-50 px-2.5 text-xs font-semibold text-carbon-900 transition-colors hover:bg-stone-100 disabled:opacity-50 sm:px-3"
                 >
                   <MicIcon className="h-3.5 w-3.5 text-brand-amber-dark" />
                   <span className="hidden sm:inline">Voice</span>
                 </button>
-                <div className="inline-flex rounded-full bg-stone-100 p-0.5 text-[11px] font-semibold">
+                <div className="inline-flex shrink-0 rounded-full bg-stone-100 p-0.5 text-[11px] font-semibold">
                   <button
                     type="button"
                     onClick={() => setChatMode('quote')}
-                    className={`rounded-full px-3 py-1 transition-all ${
+                    className={`whitespace-nowrap rounded-full px-2.5 py-1 transition-all sm:px-3 ${
                       chatMode === 'quote'
                         ? 'bg-carbon-900 text-brand-amber shadow-xs'
                         : 'text-ink-600 hover:text-carbon-900'
                     }`}
                   >
-                    Build Quote
+                    <span className="sm:hidden">Quote</span>
+                    <span className="hidden sm:inline">Build Quote</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setChatMode('ask')}
-                    className={`rounded-full px-3 py-1 transition-all ${
+                    className={`whitespace-nowrap rounded-full px-2.5 py-1 transition-all sm:px-3 ${
                       chatMode === 'ask'
                         ? 'bg-carbon-900 text-brand-amber shadow-xs'
                         : 'text-ink-600 hover:text-carbon-900'
                     }`}
                   >
-                    Ask &amp; Compare
+                    <span className="sm:hidden">Compare</span>
+                    <span className="hidden sm:inline">Ask &amp; Compare</span>
                   </button>
                 </div>
                 <button
                   type="button"
                   onClick={detectUserLocation}
                   disabled={locating}
-                  className={`inline-flex h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
+                  className={`inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
                     userCoords
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       : 'border-stone-200 bg-white text-ink-600 hover:bg-stone-100'
@@ -1364,7 +1366,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                 type="submit"
                 disabled={sending || !input.trim()}
                 aria-label="Send message"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-carbon-900 text-brand-amber shadow-xs transition-all hover:bg-carbon-800 disabled:bg-stone-200 disabled:text-ink-400"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-carbon-900 text-brand-amber shadow-xs transition-all hover:bg-carbon-800 disabled:bg-stone-200 disabled:text-ink-400"
               >
                 <ArrowUpIcon className="h-4 w-4" />
               </button>
@@ -1386,7 +1388,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-white">
+    <div className="flex h-dvh w-full overflow-hidden bg-white">
       {/* Desktop Sidebar */}
       <aside
         className={`hidden shrink-0 border-r border-stone-200 transition-all duration-200 md:block ${
@@ -1467,7 +1469,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                     ? '/dashboard'
                     : '/dashboard?tab=add-shop'
               }
-              className="rounded-full bg-carbon-900 px-3.5 py-1.5 text-xs font-semibold text-brand-amber transition-colors hover:bg-carbon-800"
+              className="whitespace-nowrap rounded-full bg-carbon-900 px-3 py-1.5 text-xs font-semibold text-brand-amber transition-colors hover:bg-carbon-800 sm:px-3.5"
             >
               {!user
                 ? 'Sign In'
@@ -1478,52 +1480,59 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
           </div>
         </header>
 
-        {/* Scrollable Thread or Centered Empty State */}
+        {/* Scrollable Thread or Empty State (composer docked at bottom on mobile, centered on desktop) */}
         {isEmpty ? (
-          <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#f9f6f0] px-4 py-12">
-            <div className="w-full max-w-3xl text-center">
-              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-brand-amber-dark">
-                Construction Supply AI
-              </p>
+          <>
+            <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#f9f6f0] px-3 py-6 sm:px-4 sm:py-12">
+              <div className="w-full max-w-3xl text-center">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-brand-amber-dark">
+                  Construction Supply AI
+                </p>
 
-              <h1 className="mt-3 font-display text-3xl font-bold tracking-tight text-carbon-900 sm:text-5xl">
-                What do you need priced today?
-              </h1>
-              <p className="mt-3 font-ethiopic text-sm text-ink-600 sm:text-base">
-                በአማርኛ ወይም በእንግሊዝኛ ይጻፉ ወይም በድምጽ ይናገሩ።
-              </p>
+                <h1 className="mt-3 font-display text-2xl font-bold tracking-tight text-carbon-900 sm:text-5xl">
+                  What do you need priced today?
+                </h1>
+                <p className="mt-3 font-ethiopic text-sm text-ink-600 sm:text-base">
+                  በአማርኛ ወይም በእንግሊዝኛ ይጻፉ ወይም በድምጽ ይናገሩ።
+                </p>
 
-              {/* Centered Composer */}
-              <div className="mt-9 text-left">{composer}</div>
+                {/* Desktop Centered Composer */}
+                <div className="mt-9 hidden text-left md:block">{composer}</div>
 
-              {/* 2×2 Prompt Starter Cards */}
-              <div className="mx-auto mt-7 grid max-w-2xl gap-3 text-left sm:grid-cols-2">
-                {STARTER_PROMPTS.map((item) => (
-                  <button
-                    key={item.prompt}
-                    type="button"
-                    onClick={() => {
-                      setChatMode(item.mode);
-                      void sendTextQuote(item.prompt, item.mode);
-                    }}
-                    className="group rounded-2xl border border-stone-200 bg-white p-4 transition-colors hover:border-brand-amber"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-xs font-bold text-carbon-900">
-                        {item.title}
-                      </span>
-                      <span className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[9px] font-bold uppercase text-ink-600 group-hover:bg-brand-amber-soft group-hover:text-brand-amber-dark">
-                        {item.tag}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 font-ethiopic text-xs leading-relaxed text-ink-600 group-hover:text-carbon-900">
-                      {item.prompt}
-                    </p>
-                  </button>
-                ))}
+                {/* 2×2 Prompt Starter Cards */}
+                <div className="mx-auto mt-6 grid max-w-2xl gap-2.5 text-left sm:mt-7 sm:grid-cols-2 sm:gap-3">
+                  {STARTER_PROMPTS.map((item) => (
+                    <button
+                      key={item.prompt}
+                      type="button"
+                      onClick={() => {
+                        setChatMode(item.mode);
+                        void sendTextQuote(item.prompt, item.mode);
+                      }}
+                      className="group rounded-2xl border border-stone-200 bg-white p-3.5 transition-colors hover:border-brand-amber sm:p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-bold text-carbon-900">
+                          {item.title}
+                        </span>
+                        <span className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[9px] font-bold uppercase text-ink-600 group-hover:bg-brand-amber-soft group-hover:text-brand-amber-dark">
+                          {item.tag}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 font-ethiopic text-xs leading-relaxed text-ink-600 group-hover:text-carbon-900">
+                        {item.prompt}
+                      </p>
+                    </button>
+                  ))}
+                </div>
               </div>
+            </main>
+
+            {/* Mobile Docked Bottom Composer */}
+            <div className="shrink-0 border-t border-stone-200/70 bg-[#f9f6f0] px-3 pt-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:hidden">
+              {composer}
             </div>
-          </main>
+          </>
         ) : (
           <>
             <main className="flex-1 overflow-y-auto bg-[#f9f6f0] px-4 py-6 sm:px-6">
@@ -1632,7 +1641,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                           </div>
                                         )}
                                         <div className="min-w-0">
-                                          <div className="flex flex-wrap items-center gap-1.5">
+                                          <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
                                             <p className="font-display font-bold text-carbon-900">
                                               {s.name}
                                             </p>
@@ -1658,16 +1667,23 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                         </div>
                                       </div>
 
-                                      {mapUrl && (
-                                        <a
-                                          href={mapUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="shrink-0 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
-                                        >
-                                          Map pin →
-                                        </a>
-                                      )}
+                                      <div className="flex shrink-0 flex-col items-end gap-1.5">
+                                        {typeof s.subtotal === 'number' && s.subtotal > 0 && (
+                                          <span className="font-mono text-xs font-bold text-emerald-700">
+                                            Est. {formatEtb(s.subtotal)}
+                                          </span>
+                                        )}
+                                        {mapUrl && (
+                                          <a
+                                            href={mapUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
+                                          >
+                                            Map pin →
+                                          </a>
+                                        )}
+                                      </div>
                                     </div>
                                   );
                                 })}
@@ -1892,7 +1908,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                         )}
                                       </div>
                                       <div>
-                                        <div className="flex flex-wrap items-center gap-1.5">
+                                        <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
                                           <p className="font-display text-sm font-bold text-carbon-900">
                                             {lead.shopName}
                                           </p>
@@ -2098,7 +2114,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                             </div>
                                           )}
                                           <div>
-                                            <div className="flex flex-wrap items-center gap-1.5">
+                                            <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
                                               <p className="font-display text-sm font-bold text-carbon-900">
                                                 {row.shopName}
                                               </p>
@@ -2292,7 +2308,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
             </main>
 
             {/* Flat Seamless Bottom Composer Dock (no white gradient) */}
-            <div className="shrink-0 border-t border-stone-200/70 bg-[#f9f6f0] px-4 pt-3 pb-4 sm:px-6">
+            <div className="shrink-0 border-t border-stone-200/70 bg-[#f9f6f0] px-3 pt-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-3 sm:pb-4">
               {composer}
             </div>
           </>
