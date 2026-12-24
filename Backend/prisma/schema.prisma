@@ -7,6 +7,16 @@ datasource db {
   provider = "postgresql"
 }
 
+enum Role {
+  USER
+  SHOP_OWNER
+  ADMIN
+}
+
+enum OtpPurpose {
+  REGISTER_VERIFY
+}
+
 model Shop {
   id           String    @id @default(cuid())
   slug         String    @unique
@@ -19,6 +29,39 @@ model Shop {
   products     Product[]
   quotes       Quote[]
   orders       Order[]
+  owner        User?
+}
+
+model User {
+  id              String   @id @default(cuid())
+  email           String   @unique
+  name            String
+  passwordHash    String
+  role            Role     @default(USER)
+  isActive        Boolean  @default(true)
+  isEmailVerified Boolean  @default(false)
+  shopId          String?  @unique
+  shop            Shop?    @relation(fields: [shopId], references: [id], onDelete: SetNull)
+  quotes          Quote[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([role])
+}
+
+model EmailOtp {
+  id          String     @id @default(cuid())
+  email       String
+  purpose     OtpPurpose @default(REGISTER_VERIFY)
+  codeHash    String
+  attempts    Int        @default(0)
+  maxAttempts Int        @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime   @default(now())
+
+  @@index([email, purpose])
+  @@index([expiresAt])
 }
 
 model Product {
@@ -40,6 +83,8 @@ model Quote {
   id          String   @id @default(cuid())
   shopId      String
   shop        Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   rawRequest  String
   itemsJson   Json
   subtotal    Float
@@ -48,10 +93,12 @@ model Quote {
   validUntil  DateTime
   status      String   @default("READY")
   notes       String[]
+  ownerNote   String?
   createdAt   DateTime @default(now())
   orders      Order[]
 
   @@index([shopId])
+  @@index([userId])
 }
 
 model Order {
