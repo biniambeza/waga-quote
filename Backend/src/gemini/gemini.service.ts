@@ -32,7 +32,7 @@ export interface GeminiExtractionResult {
   summaryMessage?: string;
 }
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
 
 function extractJsonText(raw: string): string {
