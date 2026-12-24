@@ -13,9 +13,9 @@ async function hashPassword(password: string): Promise<string> {
 }
 
 const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
+if (!databaseUrl || databaseUrl.includes('ep-example')) {
   throw new Error(
-    'DATABASE_URL is not set. Copy Backend/.env.example to Backend/.env and add your Neon PostgreSQL connection string.',
+    'DATABASE_URL is not set to a real Neon PostgreSQL URL. Copy Backend/.env.example to Backend/.env and add your connection string.',
   );
 }
 
