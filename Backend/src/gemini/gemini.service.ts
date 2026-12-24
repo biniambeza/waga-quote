@@ -227,7 +227,7 @@ export class GeminiService {
 STRICT RULES:
 1. NEVER output prices, totals, discounts, or stock promises.
 2. Only set productId to an exact "id" from the provided catalog. If an item is unknown or has no confident match, set productId to null.
-3. Units must match STRICTLY. For example, a "50 kg bag" (ከረጢት) is NOT a "quintal (100 kg)" (ኩንታል). If the customer specifies a different unit or leaves it ambiguous (e.g. just says "cement" when Dangote, Derba, and Bulk Quintal exist, or "rebar" without diameter, or "block" without 15cm/20cm), set ambiguous=true and include clarifyingQuestionEn and clarifyingQuestionAm.
+3. Units must match STRICTLY. In Ethiopia, "ጆንያ" (jonya) and "ከረጢት" both mean "bag" (a "50 kg bag"), whereas "ኩንታል" means "quintal (100 kg)". A "50 kg bag" (ጆንያ / ከረጢት) is NOT a "quintal (100 kg)" (ኩንታል). If the customer specifies a different unit or leaves it ambiguous (e.g. just says "cement" when Dangote, Derba, and Bulk Quintal exist, or "rebar" without diameter, or "block" without 15cm/20cm), set ambiguous=true and include clarifyingQuestionEn and clarifyingQuestionAm.
 4. If quantity is missing, set quantity=null and ambiguous=true.
 5. Set discountRequested=true if the user asks for a discount, lower price, wholesale deal, "ቅናሽ", "ቀንስልኝ", etc.
 6. Set isNonsense=true ONLY if the message has no construction material request at all (e.g. random characters, "hello", unrelated chat).
