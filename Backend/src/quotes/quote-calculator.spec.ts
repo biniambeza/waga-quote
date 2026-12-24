@@ -36,6 +36,7 @@ describe('unitsAreCompatible', () => {
 
   it('matches Amharic and English bag units cleanly', () => {
     expect(unitsAreCompatible('ከረጢት', '50 kg bag', '50 ኪ.ግ ከረጢት')).toBe(true);
+    expect(unitsAreCompatible('ጆንያ', '50 kg bag', '50 ኪ.ግ ከረጢት')).toBe(true);
     expect(unitsAreCompatible('bag', '50 kg bag', '50 ኪ.ግ ከረጢት')).toBe(true);
   });
 });

@@ -55,7 +55,7 @@ function roundMoney(value: number): number {
 function detectUnitFamily(text: string): string | null {
   const s = text.toLowerCase();
   if (/(quintal|kuntal|ኩንታል|100\s*kg|100\s*ኪ)/.test(s)) return 'quintal';
-  if (/(50\s*kg|50\s*ኪ|\bbag\b|ከረጢት|keretit)/.test(s)) return 'bag_50kg';
+  if (/(50\s*kg|50\s*ኪ|\bbag\b|ከረጢት|keretit|ጆንያ|jonya)/.test(s)) return 'bag_50kg';
   if (/(m³|m3|cubic|ሜትር\s*ኩብ|meter\s*cube)/.test(s)) return 'm3';
   if (/(12\s*m\s*bar|12\s*ሜትር|\bbar\b|\bpcs?\b|piece|ፍሬ)/.test(s)) return 'piece';
   if (/(\bkg\b|ኪ\.ግ|ኪሎ|kilo)/.test(s)) return 'kg';
