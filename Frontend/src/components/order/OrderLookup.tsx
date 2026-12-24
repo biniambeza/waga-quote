@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { api, ApiError } from '@/lib/api';
 import type { Order } from '@/lib/types';
 import { Button } from '@/components/ui/Button';
@@ -11,14 +12,15 @@ function formatEtb(amount: number): string {
 }
 
 export function OrderLookup() {
-  const [code, setCode] = useState('');
+  const searchParams = useSearchParams();
+  const initialCode = searchParams.get('code')?.trim().toUpperCase() ?? '';
+  const [code, setCode] = useState(initialCode);
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = code.trim().toUpperCase();
+  const lookupCode = useCallback(async (rawCode: string) => {
+    const trimmed = rawCode.trim().toUpperCase();
     if (!trimmed) {
       setError('Enter your order reference code (e.g. WQ-4A9F21).');
       return;
@@ -39,6 +41,17 @@ export function OrderLookup() {
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (initialCode) {
+      void lookupCode(initialCode);
+    }
+  }, [initialCode, lookupCode]);
+
+  async function handleSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await lookupCode(code);
   }
 
   return (
