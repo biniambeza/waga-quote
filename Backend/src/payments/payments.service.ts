@@ -56,7 +56,11 @@ export class PaymentsService {
 
     const chapaKey = process.env.CHAPA_SECRET_KEY?.trim();
     const mode = chapaKey ? 'chapa' : 'sandbox';
-    const isTestMode = Boolean(chapaKey && chapaKey.startsWith('CHASECK_TEST-'));
+    const isTestMode = Boolean(
+      chapaKey &&
+        (chapaKey.startsWith('CHASECK_TEST-') ||
+          chapaKey.startsWith('CHAPA_TEST_')),
+    );
     return {
       txRef: payment.txRef,
       amount: payment.amount,
