@@ -40,11 +40,15 @@ export function AboutAndHowItWorks() {
               struggle to compare real prices across neighborhoods.
             </p>
             <p>
-              WagaQuote connects buyers directly to registered suppliers. The AI
-              reads requests, fixes spelling errors, and surfaces verified data;
-              every price, unit, and total comes strictly from each shop&apos;s
-              own database. Unknown delivery fees are always marked unknown —
-              never zero.
+              WagaQuote connects buyers directly to construction material
+              suppliers. The AI reads requests, fixes spelling errors, and
+              surfaces structured data; every price, unit, and total comes
+              strictly from each shop&apos;s own database. Unknown delivery fees
+              are always marked unknown — never zero.
+            </p>
+            <p className="text-xs font-medium text-ink-500">
+              Note for hackathon judges: the 10 pre-loaded Addis Ababa shops and
+              catalog prices shown in this demo are sample placeholder data.
             </p>
           </div>
         </div>
