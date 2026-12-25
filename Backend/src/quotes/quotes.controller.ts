@@ -207,11 +207,23 @@ export class QuotesController {
     if (typeof obj.request !== 'string') {
       throw new BadRequestException('request must be a string.');
     }
+    const userLat =
+      typeof obj.userLat === 'number' && Number.isFinite(obj.userLat)
+        ? obj.userLat
+        : null;
+    const userLng =
+      typeof obj.userLng === 'number' && Number.isFinite(obj.userLng)
+        ? obj.userLng
+        : null;
     return this.quotesService.broadcastQuote(
       {
         request: obj.request,
         buyerEmail:
           typeof obj.buyerEmail === 'string' ? obj.buyerEmail : undefined,
+        buyerAddress:
+          typeof obj.buyerAddress === 'string' ? obj.buyerAddress : undefined,
+        userLat,
+        userLng,
       },
       user,
     );

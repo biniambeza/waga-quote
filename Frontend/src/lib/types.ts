@@ -415,6 +415,10 @@ export interface BroadcastShopItem {
   quoteId: string;
   matchedItemCount?: number;
   subtotal?: number;
+  deliveryFee?: number | null;
+  deliveryFeeLabel?: string;
+  total?: number | null;
+  distanceKm?: number | null;
 }
 
 export interface BroadcastQuoteResponse {
@@ -423,8 +427,10 @@ export interface BroadcastQuoteResponse {
   originalRequest: string;
   correctedRequest: string;
   buyerEmail: string | null;
+  buyerAddress?: string | null;
   message: string;
   shops: BroadcastShopItem[];
+  assistantResponse?: ShopAssistantResponse;
 }
 
 export interface PricingAdvisorItem {

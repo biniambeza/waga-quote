@@ -290,7 +290,13 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getMyQuotes: () => requestJson<Quote[]>('/quotes/my'),
-  broadcastQuote: (body: { request: string; buyerEmail?: string }) =>
+  broadcastQuote: (body: {
+    request: string;
+    buyerEmail?: string;
+    buyerAddress?: string;
+    userLat?: number | null;
+    userLng?: number | null;
+  }) =>
     requestJson<BroadcastQuoteResponse>('/quotes/broadcast', {
       method: 'POST',
       body: JSON.stringify(body),
