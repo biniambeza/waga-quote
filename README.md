@@ -22,17 +22,20 @@ Waga Quote is a web app with an AI agent for **Ethiopian construction material s
 
 *(No setup required. Note: the free Render backend may take ~10–20s to wake on the very first request; opening `/shops` once wakes it immediately.)*
 
-1. **Customer Quote Flow (no sign-up):** Open [`/chat`](https://wagaquote.vercel.app/chat) and try:
-   - **English:** `20 50kg bag Dangote cement and 10 bars 12mm rebar` → itemized quote with unit prices, line totals, `Price updated` date per item, subtotal (`31,500 ETB`), and `Delivery fee: Unknown (Owner confirms)`.
-   - **Amharic:** `15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ` → recognizes `ጆንያ` as a `50 kg bag` and quotes Derba Cement accurately.
-   - **Unit mismatch:** `5 quintal Dangote cement` → refuses to misprice 50 kg bags as quintals and asks for clarification in English & Amharic.
-   - **Discount request:** `10% discount please` → escalates to the shop owner (`NEEDS_OWNER`) instead of inventing a discount.
-2. **Order & Tracking:** Click **Confirm Order →**, choose **Shop Pickup** or **Delivery**, copy the generated `WQ-XXXXXX` reference code, and click **Track status →** (`/order?code=...`).
+1. **Customer Quote Flow (no sign-up):** Open [`/chat`](https://wagaquote.vercel.app/chat) in **Build Quote** mode and try:
+   - **English:** `20 50kg bag Dangote cement and 10 bars 12mm rebar` → broadcasts ranked quotes across all 10 sample demo shops with downloadable PDF/Word/Excel sheets, and lets you pick any shop to generate a verified single-shop quote card.
+   - **Amharic:** `15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ` → recognizes `ጆንያ` as a `50 kg bag` and quotes Derba Cement accurately without confusing it with a quintal.
+   - **Single-shop verified quote:** Click **`Quote & Order →`** on any broadcast shop row (or switch to **`Ask & Compare`** → click **`Quote this shop`**) to inspect line items, unit prices, `Price updated` date per item, subtotal, and `Delivery fee: Unknown (Owner confirms)` when unset.
+   - **Unit mismatch & discount guardrails:** On a single-shop quote, `5 quintal Dangote cement` refuses to misprice 50 kg bags as quintals and asks for clarification in English & Amharic; `10% discount please` escalates to the shop owner (`NEEDS_OWNER`) instead of inventing a discount.
+2. **Order & Tracking:** On the single-shop quote card, click **`Confirm Order`**, choose **Shop Pickup** or **Delivery**, submit to get a `WQ-XXXXXX` reference code, and click **`Track status →`** (`/order?code=...`).
 3. **Shop Owner Dashboard:** Open [`/login`](https://wagaquote.vercel.app/login) and sign in with the demo owner account:
    - **Email:** `owner@addisbuild.local`
    - **Password:** `ChangeMeOwner123!`
-   - On [`/dashboard`](https://wagaquote.vercel.app/dashboard), approve or reject the pending order (with a required reason), update a product price (refreshes `priceUpdatedAt`), or test bulk Excel price-list import.
-   - Confirm the order status updates immediately on `/order`.
+   - On [`/dashboard`](https://wagaquote.vercel.app/dashboard):
+     - **`Orders`** tab: confirm or reject pending orders (with a required rejection reason) and answer escalated quotes (`NEEDS_OWNER`).
+     - **`Quotes`** tab: reply to broadcast quotes by email.
+     - **`Products & Stock`** tab: update a product price (refreshes `priceUpdatedAt`) or test bulk Excel price-list import.
+   - Confirm the order status updates immediately on `/order?code=WQ-XXXXXX`.
 
 ---
 
@@ -51,11 +54,11 @@ Construction material shops prepare quotes by hand. Staff read messages, look up
 
 ## 4. What Works Today
 
-- **Multi-shop AI Quoting (`/chat`):** Text and voice requests in Amharic, English, or mixed language, plus broadcast quotes across shops and supplier map (`SuppliersMap`).
+- **Multi-shop AI Quoting (`/chat`):** Text and voice requests in Amharic, English, or mixed language; **Build Quote** broadcasts across 10 sample demo shops with PDF/Word/Excel exports, **Ask & Compare** renders the supplier map (`SuppliersMap`), and **`Quote & Order →`** / **`Quote this shop`** opens a verified single-shop quote card.
 - **Deterministic Pricing & Guardrails:** Strict unit-family compatibility (`50 kg bag` / `ከረጢት` / `ጆንያ` ≠ `quintal` / `ኩንታል`), `null` delivery fee shown as `Unknown` (never `0`), `priceUpdatedAt` on every item, 48-hour `validUntil`, and automatic owner escalation for unknown items or discount requests.
-- **Order Confirmation & Tracking (`/order`):** Guest checkout for Pickup or Delivery, unique `WQ-XXXXXX` reference code, and `?code=` auto-lookup showing `PENDING`, `CONFIRMED`, or `REJECTED` (with reason).
-- **Shop Owner Portal (`/login` → `/dashboard`):** JWT + RBAC (`USER`, `SHOP_OWNER`, `ADMIN`), order approval/rejection queue, product CRUD, bulk `.xlsx` price-list import, analytics dashboard, and Cloudinary image uploads.
-- **Subscription Plans & Checkout (`/plans`, `/checkout`):** Chapa v1 checkout integration with webhook verification and built-in **sandbox/demo mode** when no live Chapa key is configured.
+- **Order Confirmation & Tracking (`/order`):** Guest checkout (`Confirm Order` on any single-shop `READY` quote) for Pickup or Delivery, unique `WQ-XXXXXX` reference code, and `/order?code=...` auto-lookup showing `PENDING`, `CONFIRMED`, or `REJECTED` (with reason).
+- **Shop Owner Portal (`/login` → `/dashboard`):** JWT + RBAC (`USER`, `SHOP_OWNER`, `ADMIN`), **`Orders`** tab (confirm/reject with required reason + answer `NEEDS_OWNER` escalations), **`Quotes`** tab (email replies), **`Products & Stock`** tab (CRUD + bulk `.xlsx` import), analytics dashboard, and Cloudinary image uploads.
+- **Subscription Plans & Checkout (`/plans`, `/checkout`):** Chapa v1 checkout integration with webhook verification and clearly labeled **Sandbox / Test Mode** when no live Chapa key is configured.
 
 ---
 
@@ -95,10 +98,10 @@ flowchart TD
 
 1. **Amharic `ጆንያ` (`jonya`) unit mismatch:**  
    During live testing of `"15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ"`, the AI asked an unnecessary clarification because it didn't know `ጆንያ` means `bag` (`ከረጢት`), and our `detectUnitFamily()` regex also lacked `ጆንያ`.  
-   *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (distinct from `ኩንታል / quintal`) to both `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201 READY` with the exact `13,800 ETB` subtotal.
+   *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (distinct from `ኩንታል / quintal`) to both `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201` quoting against live sample shop catalogs.
 2. **Broken clarification follow-ups (`"yes"` treated as a new request):**  
    When a customer replied `"yes"` to a `NEEDS_CLARIFICATION` prompt, the AI-generated frontend sent `"yes"` as a standalone request and replied *"I could not find any construction materials in that message."*  
-   *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to detect a pending `NEEDS_CLARIFICATION` turn and automatically attach the original `rawRequest` with `clarifications: [reply]`.
+   *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to detect a pending `NEEDS_CLARIFICATION` turn and automatically route the reply with the original `rawRequest`, `shopSlug`, and `clarifications: [reply]` via `requestSingleShopQuote`.
 3. **Deprecated Gemini model & React lint bug:**  
    The scaffolded code targeted `gemini-2.5-flash` (which returned `404` on new Google AI Studio keys) and placed synchronous `setState` calls inside `useEffect` in `OwnerDashboard.tsx` and `OrderLookup.tsx`.  
    *Fix:* Switched to `gemini-3.5-flash-lite` (verified live) and wrapped effect state updates in `queueMicrotask` with cancellation guards.
@@ -124,7 +127,7 @@ flowchart TD
 
 ## 10. Data, Privacy & Hackathon Rules
 
-- **Public / sample data only:** The 16 seeded shops and product catalogs are demo/sample Ethiopian construction material price lists (no private groups, logins, or leaked data).
+- **Public / sample data only:** The 10 clean sample demo shops and product catalogs are synthetic Ethiopian construction material price lists (no private groups, logins, personal emails, or leaked data).
 - **No personal details collected:** Customers request quotes and order in guest mode with **no phone numbers** required.
 - **Secrets stay server-side:** API keys (`DATABASE_URL`, `GEMINI_API_KEY`, `JWT_SECRET`, `RESEND_API_KEY`, `CLOUDINARY_*`) live only in environment variables and are gitignored.
 - **No real payments taken:** Chapa runs strictly in test/sandbox mode.

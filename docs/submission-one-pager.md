@@ -15,18 +15,18 @@ Waga Quote is a web application with an AI agent for **Ethiopian construction ma
 ## 2. Starting Point vs. What Works Now
 - **Starting point (Thu 24 Dec):** Fresh empty repository and project plan.
 - **Working & deployed today:**
-  - Multi-shop AI quoting by text & voice in Amharic, English, and mixed input (`/chat`) with broadcast quoting and supplier map.
+  - Multi-shop AI quoting by text & voice in Amharic, English, and mixed input (`/chat`): **Build Quote** broadcasts across 10 clean sample demo shops with PDF/Word/Excel export; **Ask & Compare** includes the supplier map; **`Quote & Order →`** / **`Quote this shop`** opens a verified single-shop quote card.
   - Deterministic pricing engine (`quote-calculator.ts`) with strict unit-family checks, `priceUpdatedAt` per item, `null` delivery fee shown as `Unknown` (never `0`), and 48h `validUntil`.
-  - Guest order confirmation & reference-code tracking (`/order?code=WQ-XXXXXX`).
-  - Shop owner portal (`/login` → `/dashboard`) with JWT/RBAC, order approve/reject (with required reason), product CRUD, bulk `.xlsx` import, analytics, and Chapa v1 **sandbox** plan checkout.
+  - Guest order confirmation (`Confirm Order` on any single-shop `READY` quote) & reference-code tracking (`/order?code=WQ-XXXXXX`).
+  - Shop owner portal (`/login` → `/dashboard`) with JWT/RBAC, **`Orders`** tab (confirm/reject with required reason + answer `NEEDS_OWNER` escalations), **`Quotes`** tab (email replies), **`Products & Stock`** tab (CRUD + bulk `.xlsx` import), analytics, and Chapa v1 **Sandbox / Test Mode** checkout.
   - 25/25 passing Backend unit tests; clean Frontend `tsc` and `eslint` (0 errors).
 
 ## 3. How We Used AI & Mistakes We Caught and Fixed *(Effective Use of AI — 25%)*
 We used AI coding assistants to accelerate scaffolding, UI, and tests, while reviewing outputs against live runs and unit tests:
 1. **Amharic `ጆንያ` (`jonya`) unit bug:** During live testing of `"15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ"`, the AI asked an unnecessary clarification because it didn't recognize `ጆንያ` as `bag` (`ከረጢት`), and our `detectUnitFamily()` regex also lacked `ጆንያ`.  
-   *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (strictly distinct from `ኩንታል / quintal`) to `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201 READY` with exact `13,800 ETB` subtotal.
+   *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (strictly distinct from `ኩንታል / quintal`) to `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201` quoting against live sample shop catalogs.
 2. **Broken clarification follow-up:** Replying `"yes"` to a `NEEDS_CLARIFICATION` prompt in the AI-generated frontend sent `"yes"` as a standalone request instead of answering the clarification.  
-   *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to carry forward the original `rawRequest` with `clarifications: [reply]`.
+   *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to carry forward the original `rawRequest`, `shopSlug`, and `clarifications: [reply]` via `requestSingleShopQuote`.
 3. **Deprecated model & React lint bug:** The scaffolded code used `gemini-2.5-flash` (which returned `404` on new Google AI Studio keys) and called `setState` synchronously inside `useEffect` (failing ESLint).  
    *Fix:* Upgraded to `gemini-3.5-flash-lite` (verified live) and wrapped effect state updates in `queueMicrotask` with cancellation guards.
 
@@ -54,6 +54,6 @@ Customer (/chat text or voice)
 - **Solution:** Implemented a clean `sandbox` checkout mode in `Backend/src/payments/payments.service.ts` (`mode = chapaKey ? 'chapa' : 'sandbox'`) so the plan/checkout flow remains testable end-to-end without taking real payments.
 
 ## 7. Data Sources & Reused Code
-- **Data sources:** 10 seeded demo Ethiopian construction material shops and sample catalogs (public/synthetic data only). No customer phone numbers or private personal details are collected.
+- **Data sources:** 10 clean sample demo Ethiopian construction material shops and synthetic catalogs (public/sample data only; zero personal emails). No customer phone numbers or private personal details are collected.
 - **Earlier reused code:** None — built from scratch during 24–25 December 2026 using standard open-source libraries (Next.js, NestJS, Prisma, Tailwind CSS, `@google/genai`, `xlsx`).
 - **AI services used:** Google Gemini API (`gemini-3.5-flash-lite`) with OpenRouter fallback (`gemma-4-31b-it:free` → `gemma-4-26b-a4b-it:free` → `openrouter/free`).
