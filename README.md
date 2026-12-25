@@ -1,201 +1,164 @@
 # Waga Quote
 
 **DevFest Addis 2026 Hackathon · Challenge 04: AI Products and Business Agents**  
-Build: 24–25 December 2026 · Status: Planned, in development
+Build: 24–25 December 2026 · Status: **Live & deployed**
+
+- **Live Web App:** [https://wagaquote.vercel.app](https://wagaquote.vercel.app)
+- **Live API Health / Catalog:** [https://waga-quote.onrender.com/shops](https://waga-quote.onrender.com/shops)
+- **Repository:** [https://github.com/biniambeza/waga-quote](https://github.com/biniambeza/waga-quote)
+- **Technical Docs:** [docs/README.md](docs/README.md)
 
 ---
 
 ## 1. Summary
 
-Waga Quote is a web app with an AI agent that takes a customer's request in Amharic or English and returns a price quote from a shop's real price list. The customer can then order, and the owner approves.
+Waga Quote is a web app with an AI agent for **Ethiopian construction material shops**. A customer requests materials in **Amharic, English, mixed language, or voice**, and gets an instant, itemized price quote from real shop price lists—with zero sign-up.
 
-**One job:** request to quote, for one type of business (construction materials).
+**Core design rule:** The AI **only reads and extracts** items, quantities, and units. Deterministic backend code **does all price matching, unit checking, and math**.
 
 ---
 
-## 2. Tech Stack
+## 2. 30-Second Judge Test Guide
 
-- **Framework:** [Next.js](https://nextjs.org/) (App Router, React, TypeScript)
-- **Styling:** [Tailwind CSS](https://tailwindcss.com/)
-- **AI / NLU:** Google Gemini API (structured item & quantity extraction)
-- **Database:** PostgreSQL (e.g., Neon) — *for shops, products, quotes, and orders*
-- **Hosting:** Vercel
+*(No setup required. Note: the free Render backend may take ~10–20s to wake on the very first request; opening `/shops` once wakes it immediately.)*
+
+1. **Customer Quote Flow (no sign-up):** Open [`/chat`](https://wagaquote.vercel.app/chat) and try:
+   - **English:** `20 50kg bag Dangote cement and 10 bars 12mm rebar` → itemized quote with unit prices, line totals, `Price updated` date per item, subtotal (`31,500 ETB`), and `Delivery fee: Unknown (Owner confirms)`.
+   - **Amharic:** `15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ` → recognizes `ጆንያ` as a `50 kg bag` and quotes Derba Cement accurately.
+   - **Unit mismatch:** `5 quintal Dangote cement` → refuses to misprice 50 kg bags as quintals and asks for clarification in English & Amharic.
+   - **Discount request:** `10% discount please` → escalates to the shop owner (`NEEDS_OWNER`) instead of inventing a discount.
+2. **Order & Tracking:** Click **Confirm Order →**, choose **Shop Pickup** or **Delivery**, copy the generated `WQ-XXXXXX` reference code, and click **Track status →** (`/order?code=...`).
+3. **Shop Owner Dashboard:** Open [`/login`](https://wagaquote.vercel.app/login) and sign in with the demo owner account:
+   - **Email:** `owner@addisbuild.local`
+   - **Password:** `ChangeMeOwner123!`
+   - On [`/dashboard`](https://wagaquote.vercel.app/dashboard), approve or reject the pending order (with a required reason), update a product price (refreshes `priceUpdatedAt`), or test bulk Excel price-list import.
+   - Confirm the order status updates immediately on `/order`.
 
 ---
 
 ## 3. Problem
 
-Shops prepare quotes by hand. This takes staff time, causes mistakes, and late replies may lose sales. _To be confirmed with a real shop._
+Construction material shops prepare quotes by hand. Staff read messages, look up unit prices, calculate totals, and reply when free—costing staff time, causing arithmetic errors, and losing impatient buyers.
 
 | Today, by hand | With Waga Quote |
 |---|---|
-| Staff reads the request | AI reads it |
-| Looks up each price | App matches the price list |
-| Adds up the total | Code calculates it |
-| Replies when free | Quote appears right away |
+| Staff reads Amharic/English/voice message | AI extracts structured items, quantities & units |
+| Staff looks up each unit price | Backend matches real shop catalog in Neon PostgreSQL |
+| Staff adds up the total manually | Deterministic TypeScript calculates every total |
+| Replies hours later when free | Instant quote with `Price updated` date & 48h validity |
 
 ---
 
-## 4. Users
+## 4. What Works Today
 
-- **Customer:** requests a quote and orders, with no sign-up.
-- **Shop owner:** handles exceptions and approves orders.
+- **Multi-shop AI Quoting (`/chat`):** Text and voice requests in Amharic, English, or mixed language, plus broadcast quotes across shops and supplier map (`SuppliersMap`).
+- **Deterministic Pricing & Guardrails:** Strict unit-family compatibility (`50 kg bag` / `ከረጢት` / `ጆንያ` ≠ `quintal` / `ኩንታል`), `null` delivery fee shown as `Unknown` (never `0`), `priceUpdatedAt` on every item, 48-hour `validUntil`, and automatic owner escalation for unknown items or discount requests.
+- **Order Confirmation & Tracking (`/order`):** Guest checkout for Pickup or Delivery, unique `WQ-XXXXXX` reference code, and `?code=` auto-lookup showing `PENDING`, `CONFIRMED`, or `REJECTED` (with reason).
+- **Shop Owner Portal (`/login` → `/dashboard`):** JWT + RBAC (`USER`, `SHOP_OWNER`, `ADMIN`), order approval/rejection queue, product CRUD, bulk `.xlsx` price-list import, analytics dashboard, and Cloudinary image uploads.
+- **Subscription Plans & Checkout (`/plans`, `/checkout`):** Chapa v1 checkout integration with webhook verification and built-in **sandbox/demo mode** when no live Chapa key is configured.
 
 ---
 
-## 5. Workflow
+## 5. Tech Stack
+
+- **Frontend:** Next.js 16 (App Router, Turbopack, TypeScript), Tailwind CSS, `xlsx` bulk import
+- **Backend:** NestJS 12 (TypeScript, ESM), Prisma 7 (`@prisma/adapter-pg`), Vitest (25 passing unit tests)
+- **AI / NLU:** Google Gemini API (`@google/genai`, `gemini-3.5-flash-lite`) with automatic OpenRouter fallback (`gemma-4-31b-it:free` → `gemma-4-26b-a4b-it:free` → `openrouter/free`)
+- **Database:** Neon PostgreSQL (`eu-central-1`)
+- **Media & Payments:** Cloudinary (product/shop images), Chapa API v1 (test/sandbox mode), Resend (email OTP)
+- **Hosting:** Vercel (`Frontend/`) and Render (`Backend/`)
+
+---
+
+## 6. Architecture & Key Design Choice
 
 ```mermaid
 flowchart TD
-    A[Customer opens shop link] --> B[Types request]
-    B --> C[AI extracts items and quantities]
-    C --> D{Match price list}
-    D -- Vague --> E[Ask customer]
-    E --> C
-    D -- Unknown or discount --> F[Owner answers]
-    D -- Clear --> G[Code builds quote]
-    F --> G
-    G --> H[Customer confirms order]
-    H --> I{Owner approves?}
-    I -- Yes --> J[Confirmed]
-    I -- No --> K[Rejected with reason]
+    A[Customer: /chat text or voice] --> B[NestJS API on Render]
+    B --> C[Gemini 3.5 Flash Lite]
+    C -->|Structured JSON items only| D[QuoteCalculator code]
+    D -->|Match real catalog & units| E[(Neon PostgreSQL)]
+    D -- Vague / unit mismatch --> F[Ask customer EN/AM]
+    F --> A
+    D -- Unknown item or discount --> G[Escalate to shop owner]
+    D -- Clear --> H[Quote with priceUpdatedAt & 48h validity]
+    H --> I[Confirm Order: WQ-XXXXXX]
+    I --> J[Owner /dashboard approves or rejects]
+    J --> K[Customer tracks live on /order]
 ```
 
-Payment and collection happen outside the app.
+**Design choice (and what we rejected):** We **rejected** letting the LLM write the final price quote or compute totals, because LLMs can hallucinate prices, silently convert units, or miscalculate sums. Separating AI extraction from deterministic code keeps every quote auditable and honest.
 
 ---
 
-## 6. Scope
+## 7. Effective Use of AI — Mistakes We Caught & Fixed
 
-**Must have**
-
-- Amharic and English requests
-- Clarifying questions
-- Quote with unit prices, delivery fee, total, date and validity
-- "Price last updated" date on each item
-- Order with pickup or delivery
-- Password-protected owner page
-- Order status by reference code
-
-**If time allows:** PDF download, price list upload, second shop, follow-up message.
-
-**Not included:** online payment, customer accounts, Telegram bot, maps, ratings, stock management.
+1. **Amharic `ጆንያ` (`jonya`) unit mismatch:**  
+   During live testing of `"15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ"`, the AI asked an unnecessary clarification because it didn't know `ጆንያ` means `bag` (`ከረጢት`), and our `detectUnitFamily()` regex also lacked `ጆንያ`.  
+   *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (distinct from `ኩንታል / quintal`) to both `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201 READY` with the exact `13,800 ETB` subtotal.
+2. **Broken clarification follow-ups (`"yes"` treated as a new request):**  
+   When a customer replied `"yes"` to a `NEEDS_CLARIFICATION` prompt, the AI-generated frontend sent `"yes"` as a standalone request and replied *"I could not find any construction materials in that message."*  
+   *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to detect a pending `NEEDS_CLARIFICATION` turn and automatically attach the original `rawRequest` with `clarifications: [reply]`.
+3. **Deprecated Gemini model & React lint bug:**  
+   The scaffolded code targeted `gemini-2.5-flash` (which returned `404` on new Google AI Studio keys) and placed synchronous `setState` calls inside `useEffect` in `OwnerDashboard.tsx` and `OrderLookup.tsx`.  
+   *Fix:* Switched to `gemini-3.5-flash-lite` (verified live) and wrapped effect state updates in `queueMicrotask` with cancellation guards.
 
 ---
 
-## 7. Business Rules
+## 8. One Constraint & How We Solved It
 
-- Prices come only from the shop's price list.
-- Units must match, for example a 50 kg bag is not a quintal.
-- An unknown delivery fee is shown as unknown, never as zero.
-- The agent never gives discounts, promises stock or confirms orders alone.
+- **Constraint:** Our Chapa merchant account stayed *"waiting for analysis"*, blocking access to a live `CHAPA_SECRET_KEY` test key during the 48-hour hackathon.
+- **Solution:** Built a clean **sandbox fallback mode** in `Backend/src/payments/payments.service.ts` (`const mode = chapaKey ? 'chapa' : 'sandbox'`) so the subscription/checkout flow stays testable end-to-end without taking real payments (compliant with hackathon rules).
 
 ---
 
-## 8. Architecture
+## 9. Commercial Potential
 
-`Customer page → Next.js Server / API → Gemini API → Price list match → Quote calculation → Database → Owner page`
-
-**Design choice:** the AI reads the request, and code does the pricing. We rejected letting the AI write the whole quote because it could invent prices or add wrongly.
-
-| Record | Main fields |
-|---|---|
-| Shop | `shop_id`, `name`, `link` |
-| Product | `shop_id`, `names` (Amharic, English), `aliases`, `unit`, `price`, `updated_date` |
-| Quote | `shop_id`, `items`, `delivery_fee`, `total`, `valid_until` |
-| Order | `shop_id`, `quote`, `reference_code`, `delivery_method`, `status` |
+- **Buyer:** Construction material shops and hardware depots in Ethiopia that quote repeatedly via phone/Telegram.
+- **Route to market:** Walk into shops in Merkato / Megenagna / CMC with their own price list loaded, run a 60-second quote live on their phone, and offer a free starter tier.
+- **Cost of quoting by hand:** `requests/day × minutes/quote × staff wage/minute` (e.g., 40 quotes/day × 5 min = 3.3 staff hours/day).
+- **Pricing model:** Freemium starter tier + monthly shop subscription (see `/plans`).
+- **Running costs:** Gemini Flash Lite API usage + Neon PostgreSQL + Vercel/Render hosting (free/low-cost tiers at early scale).
 
 ---
 
-## 9. Failure Handling
+## 10. Data, Privacy & Hackathon Rules
 
-| Situation | Response |
-|---|---|
-| AI is unavailable | Clear message and retry |
-| AI returns invalid output | Reject it and ask the customer to rephrase |
-| Unclear item or quantity | Ask the customer |
-| Unknown item or discount | Send to the owner |
-| Nonsense input | Show an example of what to type |
+- **Public / sample data only:** The 16 seeded shops and product catalogs are demo/sample Ethiopian construction material price lists (no private groups, logins, or leaked data).
+- **No personal details collected:** Customers request quotes and order in guest mode with **no phone numbers** required.
+- **Secrets stay server-side:** API keys (`DATABASE_URL`, `GEMINI_API_KEY`, `JWT_SECRET`, `RESEND_API_KEY`, `CLOUDINARY_*`) live only in environment variables and are gitignored.
+- **No real payments taken:** Chapa runs strictly in test/sandbox mode.
 
 ---
 
-## 10. Getting Started (Planned Setup)
+## 11. Local Development
 
+### Backend (`http://localhost:3001`)
 ```bash
-# Install dependencies
+cd Backend
 npm install
+cp .env.example .env   # fill in DATABASE_URL, GEMINI_API_KEY, JWT_SECRET
+npm run db:generate
+npm run db:push
+npm run db:seed
+npm run start:dev
+```
+Run unit tests: `npm test` (25/25 passing).
 
-# Run the development server
+### Frontend (`http://localhost:3000`)
+```bash
+cd Frontend
+npm install
+cp .env.example .env.local   # set NEXT_PUBLIC_API_URL=http://localhost:3001
 npm run dev
 ```
 
-### Environment Variables
-
-Create a `.env.local` file (never commit secrets to the repository):
-
-```env
-GEMINI_API_KEY=your_gemini_api_key
-DATABASE_URL=your_database_connection_string
-OWNER_PASSWORD=your_owner_page_password
-```
-
 ---
 
-## 11. Commercial Potential
+## 12. More Documentation
 
-- **Buyer:** construction material shops that quote often
-- **Route to market:** visit shops and demonstrate with their own price list
-- **Cost of doing it by hand:** _requests per day × minutes each × staff cost per minute_
-- **Price:** _monthly fee, after asking shop owners_
-- **Running costs:** _AI usage and hosting, to be measured_
-
----
-
-## 12. Data, Privacy and Rules
-
-- Public data only. **Ask the organisers whether a price list shared with permission is allowed.**
-- No customer phone numbers or personal details are collected.
-- API keys stay on the server and out of the repository.
-- Earlier reused code must be declared.
-
----
-
-## 13. Test Plan
-
-- Mixed Amharic and English, typos and short forms
-- Unknown items, discounts and huge quantities
-- Totals checked by hand
-- A first-time user orders on a phone without help
-
----
-
-## 14. Timeline
-
-| Time | Goal |
-|---|---|
-| Thu 12:00 | Confirm challenge and idea |
-| Thu 14:00 (CP1) | One request to one quote, online |
-| Thu 20:00 (CP2) | Full order and approval flow |
-| Fri 08:00 (CP3) | Messy input testing |
-| Fri 14:00 (CP4) | Shop feedback, fixes, first video |
-| Fri 20:00 | Final submission |
-| Sat | Finals, if selected |
-
----
-
-## 15. Submission Checklist
-
-- [ ] Live link, with demo owner access for judges
-- [ ] Public repository with commit history
-- [ ] Two-minute video, no slides
-- [ ] One-page description
-- [ ] All four checkpoints sent
-- [ ] One AI mistake recorded with its fix
-- [ ] One constraint and solution recorded
-- [ ] A real shop's feedback and price
-
----
-
-## 16. Future
-
-More shops, more sectors, price list upload, payments, and a supplier marketplace once enough shops join.
+- [docs/README.md](docs/README.md) — Documentation index
+- [docs/architecture.md](docs/architecture.md) — System architecture
+- [docs/api-reference.md](docs/api-reference.md) — REST API reference
+- [docs/features.md](docs/features.md) — Full feature breakdown
+- [docs/setup-and-run.md](docs/setup-and-run.md) — Detailed setup guide

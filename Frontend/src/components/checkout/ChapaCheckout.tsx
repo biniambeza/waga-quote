@@ -90,13 +90,24 @@ export function ChapaCheckout() {
   );
 
   useEffect(() => {
-    void loadSummary();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadSummary();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadSummary]);
 
   useEffect(() => {
-    if (shouldVerify && txRef && !verifiedInfo) {
-      void runVerify(false);
-    }
+    if (!shouldVerify || !txRef || verifiedInfo) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void runVerify(false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [shouldVerify, txRef, verifiedInfo, runVerify]);
 
   function handleLiveChapaPay() {

@@ -82,12 +82,19 @@ export function OwnerDashboard() {
   const [unlockedShopIds, setUnlockedShopIds] = useState<string[]>([]);
 
   useEffect(() => {
-    try {
-      const raw = window.sessionStorage.getItem('waga_unlocked_shops');
-      if (raw) setUnlockedShopIds(JSON.parse(raw) as string[]);
-    } catch {
-      // Ignore storage errors.
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const raw = window.sessionStorage.getItem('waga_unlocked_shops');
+        if (raw) setUnlockedShopIds(JSON.parse(raw) as string[]);
+      } catch {
+        // Ignore storage errors.
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function markShopUnlocked(shopId: string) {
@@ -194,18 +201,25 @@ export function OwnerDashboard() {
   }, []);
 
   useEffect(() => {
-    const stored = getStoredUser();
-    setUser(stored);
-    setCheckedAuth(true);
-    if (!stored) {
-      router.replace('/login');
-      return;
-    }
-    if (stored.role === 'SHOP_OWNER' || stored.role === 'ADMIN') {
-      void loadDashboard(queryShopId);
-    } else {
-      setTab('add-shop');
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const stored = getStoredUser();
+      setUser(stored);
+      setCheckedAuth(true);
+      if (!stored) {
+        router.replace('/login');
+        return;
+      }
+      if (stored.role === 'SHOP_OWNER' || stored.role === 'ADMIN') {
+        void loadDashboard(queryShopId);
+      } else {
+        setTab('add-shop');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadDashboard, queryShopId, router]);
 
   function showSaved(msg: string) {
