@@ -33,8 +33,8 @@ export function HeroSection() {
           <p className="mt-5 max-w-xl text-base leading-relaxed text-stone-200 sm:text-lg">
             Ask in English or{' '}
             <span className="font-ethiopic text-white">አማርኛ</span> by text or
-            voice. Compare live prices from registered Addis Ababa suppliers,
-            pin every yard on the map, and send clean quotes directly to shops.
+            voice. Compare sample demo price lists across Addis Ababa, pin every
+            yard on the map, and send clean quotes directly to shops.
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:mt-9 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5">
@@ -54,8 +54,8 @@ export function HeroSection() {
 
           <div className="mt-12 grid max-w-md grid-cols-3 gap-6 border-t border-white/20 pt-6">
             <div>
-              <p className="font-display text-2xl font-bold text-white">10+</p>
-              <p className="mt-0.5 text-xs text-stone-300">Active yards</p>
+              <p className="font-display text-2xl font-bold text-white">10</p>
+              <p className="mt-0.5 text-xs text-stone-300">Sample demo shops</p>
             </div>
             <div>
               <p className="font-display text-2xl font-bold text-white">EN / አማ</p>
