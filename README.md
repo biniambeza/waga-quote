@@ -65,7 +65,7 @@ Construction material shops prepare quotes by hand. Staff read messages, look up
 ## 5. Tech Stack
 
 - **Frontend:** Next.js 16 (App Router, Turbopack, TypeScript), Tailwind CSS, `xlsx` bulk import
-- **Backend:** NestJS 12 (TypeScript, ESM), Prisma 7 (`@prisma/adapter-pg`), Vitest (25 passing unit tests)
+- **Backend:** NestJS 12 (TypeScript, ESM), Prisma 7 (`@prisma/adapter-pg`), Vitest (32 passing unit tests)
 - **AI / NLU:** Google Gemini API (`@google/genai`, `gemini-3.5-flash-lite`) with automatic OpenRouter fallback (`gemma-4-31b-it:free` → `gemma-4-26b-a4b-it:free` → `openrouter/free`)
 - **Database:** Neon PostgreSQL (`eu-central-1`)
 - **Media & Payments:** Cloudinary (product/shop images), Chapa API v1 (test/sandbox mode), Resend (email OTP)
@@ -96,10 +96,13 @@ flowchart TD
 
 ## 7. Effective Use of AI — Mistakes We Caught & Fixed
 
-1. **Amharic `ጆንያ` (`jonya`) unit mismatch:**  
+1. **Block-wall BOM override caught in QA (`#20` & `#19`):**  
+   During our 21-prompt QA run on `"20m x 3m block wall 15cm"`, our deterministic BOM calculated `788 blocks + 15 bags cement + 2 m³ sand`, but the LLM replied `"60 sqm × 12.5 = 300 blocks"` and passed `300` into `projectEstimate` (dropping the mortar). On `"estimate 10m x 8m x 0.15m concrete slab"`, the LLM also appended the canned `OFF_TOPIC` refusal beneath a valid BOM card.  
+   *Fix:* Short-circuited `askShopAssistant` to return `calculateEngineeringBom()` results directly whenever dimensions match—zero LLM math, zero appended refusals, and faster responses.
+2. **Amharic `ጆንያ` (`jonya`) unit mismatch:**  
    During live testing of `"15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ"`, the AI asked an unnecessary clarification because it didn't know `ጆንያ` means `bag` (`ከረጢት`), and our `detectUnitFamily()` regex also lacked `ጆንያ`.  
    *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (distinct from `ኩንታል / quintal`) to both `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201` quoting against live sample shop catalogs.
-2. **Broken clarification follow-ups (`"yes"` treated as a new request):**  
+3. **Broken clarification follow-ups (`"yes"` treated as a new request):**  
    When a customer replied `"yes"` to a `NEEDS_CLARIFICATION` prompt, the AI-generated frontend sent `"yes"` as a standalone request and replied *"I could not find any construction materials in that message."*  
    *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to detect a pending `NEEDS_CLARIFICATION` turn and automatically route the reply with the original `rawRequest`, `shopSlug`, and `clarifications: [reply]` via `requestSingleShopQuote`.
 3. **Deprecated Gemini model & React lint bug:**  
@@ -146,7 +149,7 @@ npm run db:push
 npm run db:seed
 npm run start:dev
 ```
-Run unit tests: `npm test` (25/25 passing).
+Run unit tests: `npm test` (32/32 passing).
 
 ### Frontend (`http://localhost:3000`)
 ```bash

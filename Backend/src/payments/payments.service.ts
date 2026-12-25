@@ -241,9 +241,13 @@ export class PaymentsService {
           );
         }
         chapaRef = body.data.reference ?? chapaRef;
-      } else if (process.env.NODE_ENV === 'production' && !chapaKey) {
+      } else if (
+        process.env.NODE_ENV === 'production' &&
+        !chapaKey &&
+        process.env.ALLOW_SANDBOX_PAYMENTS !== 'true'
+      ) {
         throw new ServiceUnavailableException(
-          'CHAPA_SECRET_KEY is required in production to verify payments.',
+          'CHAPA_SECRET_KEY is required in production (or set ALLOW_SANDBOX_PAYMENTS=true for demo checkout).',
         );
       }
 

@@ -19,13 +19,15 @@ Waga Quote is a web application with an AI agent for **Ethiopian construction ma
   - Deterministic pricing engine (`quote-calculator.ts`) with strict unit-family checks, `priceUpdatedAt` per item, `null` delivery fee shown as `Unknown` (never `0`), and 48h `validUntil`.
   - Guest order confirmation (`Confirm Order` on any single-shop `READY` quote) & reference-code tracking (`/order?code=WQ-XXXXXX`).
   - Shop owner portal (`/login` → `/dashboard`) with JWT/RBAC, **`Orders`** tab (confirm/reject with required reason + answer `NEEDS_OWNER` escalations), **`Quotes`** tab (email replies), **`Products & Stock`** tab (CRUD + bulk `.xlsx` import), analytics, and Chapa v1 **Sandbox / Test Mode** checkout.
-  - 25/25 passing Backend unit tests; clean Frontend `tsc` and `eslint` (0 errors).
+  - 32/32 passing Backend unit tests; clean Frontend `tsc`, `eslint`, and `next build` (0 errors).
 
 ## 3. How We Used AI & Mistakes We Caught and Fixed *(Effective Use of AI — 25%)*
 We used AI coding assistants to accelerate scaffolding, UI, and tests, while reviewing outputs against live runs and unit tests:
-1. **Amharic `ጆንያ` (`jonya`) unit bug:** During live testing of `"15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ"`, the AI asked an unnecessary clarification because it didn't recognize `ጆንያ` as `bag` (`ከረጢት`), and our `detectUnitFamily()` regex also lacked `ጆንያ`.  
+1. **Block-wall BOM override caught in QA (`#20` & `#19`):** On `"20m x 3m block wall 15cm"`, our deterministic BOM calculated `788 blocks + 15 bags cement + 2 m³ sand`, but the LLM wrote `"60 sqm × 12.5 = 300 blocks"` and passed `300` into `projectEstimate` (dropping mortar). On `"estimate 10m x 8m x 0.15m concrete slab"`, it also appended an `OFF_TOPIC` refusal beneath a valid BOM card.  
+   *Fix:* Short-circuited `askShopAssistant` to return `calculateEngineeringBom()` directly whenever dimensions match—zero LLM override or appended refusal.
+2. **Amharic `ጆንያ` (`jonya`) unit bug:** During live testing of `"15 ጆንያ 50 ኪ.ግ ደርባ ሲሚንቶ"`, the AI asked an unnecessary clarification because it didn't recognize `ጆንያ` as `bag` (`ከረጢት`), and our `detectUnitFamily()` regex also lacked `ጆንያ`.  
    *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (strictly distinct from `ኩንታል / quintal`) to `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201` quoting against live sample shop catalogs.
-2. **Broken clarification follow-up:** Replying `"yes"` to a `NEEDS_CLARIFICATION` prompt in the AI-generated frontend sent `"yes"` as a standalone request instead of answering the clarification.  
+3. **Broken clarification follow-up:** Replying `"yes"` to a `NEEDS_CLARIFICATION` prompt in the AI-generated frontend sent `"yes"` as a standalone request instead of answering the clarification.  
    *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to carry forward the original `rawRequest`, `shopSlug`, and `clarifications: [reply]` via `requestSingleShopQuote`.
 3. **Deprecated model & React lint bug:** The scaffolded code used `gemini-2.5-flash` (which returned `404` on new Google AI Studio keys) and called `setState` synchronously inside `useEffect` (failing ESLint).  
    *Fix:* Upgraded to `gemini-3.5-flash-lite` (verified live) and wrapped effect state updates in `queueMicrotask` with cancellation guards.

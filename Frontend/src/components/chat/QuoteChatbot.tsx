@@ -329,7 +329,8 @@ function QuoteReceipt({
         </div>
       )}
 
-      {quote && (
+      {quote &&
+        !(quote.status === 'NEEDS_CLARIFICATION' && quote.itemsJson.length === 0) && (
         <div className="overflow-hidden rounded-2xl border border-ice-200 bg-white shadow-[var(--shadow-soft)]">
           {/* Receipt Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ice-100 bg-ice-50/50 px-5 py-3.5">
@@ -382,11 +383,31 @@ function QuoteReceipt({
               </div>
             )}
 
+            {quote.itemsJson.length === 0 && quote.subtotal <= 0 && (
+              <p className="mb-3 text-xs leading-relaxed text-ink-600">
+                {quote.status === 'NEEDS_CLARIFICATION'
+                  ? 'No items priced yet — reply to the question above so we can calculate exact ETB.'
+                  : 'No items priced yet — waiting for the shop owner to confirm pricing.'}
+              </p>
+            )}
+
             <div className="mt-3 space-y-2 rounded-xl bg-ice-50/80 p-4 text-xs">
               <div className="flex justify-between text-ink-600">
                 <span>Items subtotal</span>
-                <span className="font-semibold tabular-nums text-navy-900">
-                  {formatEtb(quote.subtotal)}
+                <span
+                  className={
+                    quote.itemsJson.length === 0 && quote.subtotal <= 0
+                      ? 'font-semibold text-amber-600'
+                      : 'font-semibold tabular-nums text-navy-900'
+                  }
+                >
+                  {quote.itemsJson.length === 0 && quote.subtotal <= 0
+                    ? quote.status === 'NEEDS_CLARIFICATION'
+                      ? 'Pending clarification'
+                      : quote.status === 'NEEDS_OWNER'
+                        ? 'Pending owner review'
+                        : 'Pending confirmation'
+                    : formatEtb(quote.subtotal)}
                 </span>
               </div>
               <div className="flex justify-between text-ink-600">
@@ -1394,8 +1415,12 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                     </p>
                     <p className="mt-0.5 flex items-center justify-between text-[10px] text-ink-500">
                       <span>{formatDate(q.createdAt)}</span>
-                      <span className="font-mono font-semibold tabular-nums text-emerald-700">
-                        {formatEtb(q.subtotal)}
+                      <span
+                        className={`font-mono font-semibold tabular-nums ${
+                          q.subtotal > 0 ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {q.subtotal > 0 ? formatEtb(q.subtotal) : 'Pending'}
                       </span>
                     </p>
                   </button>
