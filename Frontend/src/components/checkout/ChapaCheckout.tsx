@@ -131,18 +131,20 @@ export function ChapaCheckout() {
               <p className="font-display text-sm font-bold leading-none">
                 Chapa Checkout
               </p>
-              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wider text-emerald-400">
-                Secured Subscription Billing
+              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wider text-brand-amber">
+                {summary?.mode === 'chapa' && !summary?.isTestMode
+                  ? 'Live Subscription Billing'
+                  : 'Test Mode / Sandbox — No Real Charge'}
               </p>
             </div>
           </div>
           {summary && (
-            <span className="rounded-full bg-amber-400/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-300 ring-1 ring-amber-400/40">
+            <span className="rounded-full bg-brand-amber/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-brand-amber ring-1 ring-brand-amber/40">
               {summary.mode === 'chapa'
                 ? summary.isTestMode
-                  ? 'Test Mode · Chapa'
+                  ? 'Chapa Test Mode'
                   : 'Live Chapa'
-                : 'Test Mode · Sandbox'}
+                : 'Sandbox / Test Mode'}
             </span>
           )}
         </div>

@@ -23,7 +23,7 @@ export function HeroSection() {
       <div className="relative mx-auto w-full max-w-6xl px-4 pb-16 pt-28 sm:px-6 sm:pb-24 sm:pt-36 md:pb-28 md:pt-40 lg:px-8">
         <div className="max-w-2xl">
           <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-amber">
-            Addis Ababa · Construction Supply Network
+            Addis Ababa · Demo Using Sample Shop Catalogs
           </p>
 
           <h1 className="mt-5 font-display text-4xl font-bold leading-[1.05] tracking-tight text-white sm:text-5xl lg:text-6xl">

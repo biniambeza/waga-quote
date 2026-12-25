@@ -158,6 +158,7 @@ npm run dev
 ## 12. More Documentation
 
 - [docs/README.md](docs/README.md) — Documentation index
+- [docs/submission-one-pager.md](docs/submission-one-pager.md) — Ready-to-submit one-page hackathon description
 - [docs/architecture.md](docs/architecture.md) — System architecture
 - [docs/api-reference.md](docs/api-reference.md) — REST API reference
 - [docs/features.md](docs/features.md) — Full feature breakdown

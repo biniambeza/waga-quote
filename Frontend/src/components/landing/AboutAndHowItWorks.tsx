@@ -15,7 +15,7 @@ const STEPS = [
     number: '03',
     title: 'Shops reply directly',
     description:
-      'Your clean quote is sent to matching registered shops (or all shops). Owners review it inside their dashboard and reply to your email.',
+      'Your clean quote is sent to matching shops (sample demo catalogs in this build). Owners review it inside their dashboard and reply to your email.',
   },
 ];
 
