@@ -164,12 +164,17 @@ export class MailService {
   }): Promise<MailDeliveryMode> {
     const gmailUser = process.env.GMAIL_USER?.trim();
     const gmailAppPassword = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '');
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+
     if (gmailUser && gmailAppPassword) {
       try {
         const transporter = nodemailer.createTransport({
           host: 'smtp.gmail.com',
           port: 465,
           secure: true,
+          connectionTimeout: 5000,
+          greetingTimeout: 5000,
+          socketTimeout: 8000,
           auth: { user: gmailUser, pass: gmailAppPassword },
         });
         await transporter.sendMail({
@@ -184,19 +189,23 @@ export class MailService {
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         this.logger.error(`Gmail SMTP failed: ${msg}`);
-        if (process.env.NODE_ENV !== 'production') {
+        if (apiKey) {
+          this.logger.warn(
+            `Falling back to Resend HTTPS API for ${input.toEmail}...`,
+          );
+        } else if (process.env.NODE_ENV !== 'production') {
           this.logger.log(
             `\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${input.consoleLabel}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
           );
           return 'console';
+        } else {
+          throw new ServiceUnavailableException(
+            'Could not send email via Gmail SMTP. Check GMAIL_APP_PASSWORD or set RESEND_API_KEY.',
+          );
         }
-        throw new ServiceUnavailableException(
-          'Could not send email via Gmail SMTP. Check GMAIL_APP_PASSWORD.',
-        );
       }
     }
 
-    const apiKey = process.env.RESEND_API_KEY?.trim();
     const from =
       process.env.EMAIL_FROM?.trim() || 'Waga Quote <onboarding@resend.dev>';
 
