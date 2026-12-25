@@ -421,6 +421,11 @@ export interface BroadcastShopItem {
   distanceKm?: number | null;
 }
 
+export interface BroadcastWarning {
+  code: 'DISCOUNT_REQUESTED' | 'UNIT_MISMATCH' | 'NO_CATALOG_MATCH';
+  message: string;
+}
+
 export interface BroadcastQuoteResponse {
   sentCount: number;
   locationFilter: string | null;
@@ -428,6 +433,9 @@ export interface BroadcastQuoteResponse {
   correctedRequest: string;
   buyerEmail: string | null;
   buyerAddress?: string | null;
+  discountRequested?: boolean;
+  unitMismatchItems?: string[];
+  warnings?: BroadcastWarning[];
   message: string;
   shops: BroadcastShopItem[];
   assistantResponse?: ShopAssistantResponse;

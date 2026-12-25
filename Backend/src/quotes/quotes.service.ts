@@ -931,6 +931,31 @@ export class QuotesService {
       return true;
     };
 
+    const discountRequested =
+      Boolean(parsed.discountRequested) ||
+      /\b(discount|cheaper|lower\s+price|bargain|negotiate|reduce\s+price|best\s+price|wholesale\s+deal)\b|%\s*off|ቅናሽ|ቀንስልኝ|ቀንስ/i.test(
+        rawRequest,
+      );
+    const unitMismatchSet = new Set<string>();
+    const pendingQuotesData: Array<{
+      shop: (typeof targetShops)[number];
+      matchedItems: Array<{
+        productId: string;
+        nameEn: string;
+        nameAm: string;
+        unit: string;
+        unitAm: string | null;
+        quantity: number;
+        unitPrice: number;
+        lineTotal: number;
+        priceUpdatedAt: string;
+      }>;
+      subtotal: number;
+      total: number | null;
+      distanceKm: number | null;
+      deliveryFeeLabel: string;
+    }> = [];
+
     for (const shop of targetShops) {
       // Deterministically match extracted items against this shop's live DB catalog.
       const matchedItems: Array<{
@@ -947,16 +972,19 @@ export class QuotesService {
 
       for (const reqItem of parsed.items ?? []) {
         const needle = reqItem.itemText.toLowerCase();
-        const found = shop.products.find((p) => {
-          if (!isUnitCompatible(reqItem.unit, p.unit)) return false;
-          const nameMatch =
+        const nameMatches = shop.products.filter(
+          (p) =>
             p.nameEn.toLowerCase() === needle ||
             p.nameEn.toLowerCase().includes(needle) ||
             needle.includes(p.nameEn.toLowerCase()) ||
             p.nameAm.toLowerCase().includes(needle) ||
-            p.aliases.some((a) => needle.includes(a.toLowerCase()));
-          return nameMatch;
-        });
+            p.aliases.some((a) => needle.includes(a.toLowerCase())),
+        );
+        const found = nameMatches.find((p) => isUnitCompatible(reqItem.unit, p.unit));
+
+        if (!found && nameMatches.length > 0 && reqItem.unit) {
+          unitMismatchSet.add(`${reqItem.itemText} (${reqItem.unit})`);
+        }
 
         if (found) {
           const qty = Math.max(1, Math.round(reqItem.quantity ?? 1));
@@ -990,6 +1018,48 @@ export class QuotesService {
           ? 'Unknown (Owner confirms)'
           : `${shop.deliveryFee.toLocaleString('en-US')} ETB`;
 
+      pendingQuotesData.push({
+        shop,
+        matchedItems,
+        subtotal,
+        total,
+        distanceKm,
+        deliveryFeeLabel,
+      });
+    }
+
+    const unitMismatchItems = Array.from(unitMismatchSet);
+    const anyCatalogMatch = pendingQuotesData.some((d) => d.matchedItems.length > 0);
+    const warnings: Array<{
+      code: 'DISCOUNT_REQUESTED' | 'UNIT_MISMATCH' | 'NO_CATALOG_MATCH';
+      message: string;
+    }> = [];
+
+    if (discountRequested) {
+      warnings.push({
+        code: 'DISCOUNT_REQUESTED',
+        message:
+          'Discount requests are never auto-applied. Standard catalog prices are shown below, and this quote is marked NEEDS_OWNER so shop owners can review it.',
+      });
+    }
+    if (unitMismatchItems.length > 0) {
+      warnings.push({
+        code: 'UNIT_MISMATCH',
+        message: `Unit mismatch blocked for ${unitMismatchItems.join(', ')}. WagaQuote never converts 50 kg bags (ጆንያ/ከረጢት) into quintals (100 kg / ኩንታል) or vice versa — confirm the unit directly or click "Quote & Order →" for EN/AM clarification.`,
+      });
+    } else if (!anyCatalogMatch && (parsed.items?.length ?? 0) > 0) {
+      warnings.push({
+        code: 'NO_CATALOG_MATCH',
+        message:
+          'No exact catalog items matched this request across the listed shops. Quotes were forwarded as NEEDS_OWNER so shop owners can confirm pricing manually.',
+      });
+    }
+
+    const quoteStatus = warnings.length > 0 ? 'NEEDS_OWNER' : 'READY';
+
+    for (const entry of pendingQuotesData) {
+      const { shop, matchedItems, subtotal, total, distanceKm, deliveryFeeLabel } =
+        entry;
       const created = await this.prisma.quote.create({
         data: {
           shopId: shop.id,
@@ -1002,7 +1072,7 @@ export class QuotesService {
           deliveryFee: shop.deliveryFee,
           total,
           validUntil,
-          status: 'READY',
+          status: quoteStatus,
           notes: [
             parsed.locationFilter
               ? `Sent to registered shops in ${parsed.locationFilter}.`
@@ -1011,6 +1081,12 @@ export class QuotesService {
             ...(distanceKm !== null ? [`Distance from buyer: ${distanceKm} km`] : []),
             ...(matchedItems.length > 0
               ? [`Auto-matched ${matchedItems.length} item(s) from live shop catalog.`]
+              : ['No catalog items auto-matched; owner confirmation required.']),
+            ...(discountRequested
+              ? ['Discount requested — not auto-applied; owner approval required.']
+              : []),
+            ...(unitMismatchItems.length > 0
+              ? [`Unit mismatch blocked: ${unitMismatchItems.join(', ')}.`]
               : []),
             ...(buyerEmail
               ? [`Buyer reply email: ${buyerEmail}`]
@@ -1051,6 +1127,15 @@ export class QuotesService {
     const areaText = parsed.locationFilter
       ? ` in ${parsed.locationFilter}`
       : ' across all areas';
+    const shopWord = contacted.length === 1 ? 'shop' : 'shops';
+    const summaryMessage =
+      !anyCatalogMatch && unitMismatchItems.length > 0
+        ? `I forwarded your request to ${contacted.length} ${shopWord}${areaText} for manual confirmation, and blocked automatic pricing due to a unit mismatch.`
+        : !anyCatalogMatch && warnings.length > 0
+          ? `I forwarded your request to ${contacted.length} ${shopWord}${areaText} for manual pricing because no exact catalog items matched.`
+          : discountRequested
+            ? `I sent your quote to ${contacted.length} ${shopWord}${areaText} with standard catalog prices (discounts require owner approval).`
+            : `I have sent your corrected quote to ${contacted.length} ${shopWord}${areaText} and generated downloadable comparison sheets (PDF, Word, Excel).`;
 
     return {
       sentCount: contacted.length,
@@ -1059,7 +1144,10 @@ export class QuotesService {
       correctedRequest: parsed.correctedRequest,
       buyerEmail,
       buyerAddress,
-      message: `I have sent your corrected quote to ${contacted.length} ${contacted.length === 1 ? 'shop' : 'shops'}${areaText} and generated downloadable comparison sheets (PDF, Word, Excel).`,
+      discountRequested,
+      unitMismatchItems,
+      warnings,
+      message: summaryMessage,
       shops: contacted,
     };
   }

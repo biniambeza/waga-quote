@@ -419,6 +419,29 @@ function QuoteReceipt({
               </ul>
             )}
 
+            {quote.orders && quote.orders.length > 0 ? (
+              <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/90 p-4 text-xs text-emerald-950">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CheckCircleIcon className="h-4 w-4 text-emerald-600" />
+                  <span className="font-semibold">Order already placed</span>
+                  <span className="rounded-lg bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-navy-900 ring-1 ring-emerald-200">
+                    {quote.orders[0].referenceCode}
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[9px] font-bold uppercase text-ink-600 ring-1 ring-stone-200">
+                    {quote.orders[0].status}
+                  </span>
+                  <Link
+                    href={`/order?code=${encodeURIComponent(quote.orders[0].referenceCode)}`}
+                    className="ml-auto inline-flex items-center gap-1 font-semibold text-navy-900 underline underline-offset-4"
+                  >
+                    Track status <ArrowRightIcon className="h-3 w-3" />
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              quote.status === 'READY' &&
+              quote.itemsJson.length > 0 && <OrderConfirmPanel quoteId={quote.id} />
+            )}
           </div>
         </div>
       )}
@@ -503,6 +526,10 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
   const [selectedShop, setSelectedShop] = useState<string>(
     initialShopSlug || 'addis-build-supply',
   );
+  const [directQuoteShop, setDirectQuoteShop] = useState<{
+    slug: string;
+    name: string;
+  } | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [history, setHistory] = useState<Quote[]>([]);
   const [threads, setThreads] = useState<SavedChatThread[]>([]);
@@ -626,6 +653,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     setActiveThreadId(`t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
     setMessages([]);
     setInput('');
+    setDirectQuoteShop(null);
     setMicError(null);
     setMobileDrawerOpen(false);
     textareaRef.current?.focus();
@@ -636,6 +664,7 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     setMessages(thread.messages);
     setChatMode(thread.mode);
     setInput('');
+    setDirectQuoteShop(null);
     setMicError(null);
     setMobileDrawerOpen(false);
   }
@@ -659,12 +688,26 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     setActiveThreadId(`t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
     setMessages([]);
     setInput('');
+    setDirectQuoteShop(null);
     setThreadSearch('');
+  }
+
+  function selectShopForDirectQuote(
+    shopSlug: string,
+    shopName: string,
+    prefillText: string,
+  ) {
+    setSelectedShop(shopSlug);
+    setDirectQuoteShop({ slug: shopSlug, name: shopName });
+    setChatMode('quote');
+    setInput(prefillText);
+    textareaRef.current?.focus();
   }
 
   function loadHistoryQuote(quote: Quote) {
     const quoteThreadId = `q-${quote.id}`;
     setActiveThreadId(quoteThreadId);
+    setDirectQuoteShop(null);
     setMessages([
       { id: `h-u-${quote.id}`, sender: 'user', text: quote.rawRequest },
       {
@@ -713,6 +756,87 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     );
   }
 
+  async function requestSingleShopQuote(
+    shopSlug: string,
+    shopName: string,
+    requestText: string,
+    clarifications?: string[],
+    appendUserBubble = true,
+  ) {
+    const trimmed = requestText.trim();
+    if (!trimmed || sending) return;
+
+    if (appendUserBubble) {
+      const bubbleText = clarifications?.length
+        ? clarifications.join(' ')
+        : `Quote from ${shopName}: ${trimmed}`;
+      setMessages((prev) => [
+        ...prev,
+        { id: `u-${Date.now()}`, sender: 'user', text: bubbleText },
+      ]);
+    }
+    setSending(true);
+    setMicError(null);
+
+    try {
+      const res = await api.createQuote({
+        request: trimmed,
+        shopSlug,
+        clarifications,
+        userLat: userCoords?.lat ?? null,
+        userLng: userCoords?.lng ?? null,
+      });
+      const resolvedShop = res.shop?.name ?? shopName;
+      const fallbackMessage =
+        res.status === 'READY'
+          ? `Verified quote ready from ${resolvedShop}. Review prices below and click Confirm Order to reserve.`
+          : res.status === 'NEEDS_CLARIFICATION'
+            ? `A quick detail is needed from ${resolvedShop} before finalizing your quote.`
+            : res.status === 'NEEDS_OWNER'
+              ? `Your request for ${resolvedShop} has been escalated to the shop owner.`
+              : `Here is the quote response from ${resolvedShop}.`;
+      const hasReceiptPayload = Boolean(
+        res.quote ||
+          res.clarifications?.length ||
+          res.escalations?.length ||
+          res.examplePrompt,
+      );
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          sender: 'agent',
+          text: res.message || fallbackMessage,
+          response: hasReceiptPayload ? res : undefined,
+          assistantResponse: res.assistantResponse,
+        },
+      ]);
+      if (user) {
+        api.getMyQuotes().then(setHistory).catch(() => {});
+      }
+    } catch (err) {
+      const isApi = err instanceof ApiError;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `e-${Date.now()}`,
+          sender: 'agent',
+          text: isApi
+            ? err.message
+            : 'Unable to reach the quoting service right now. Please retry.',
+          error: {
+            message: isApi ? err.message : 'Request failed.',
+            retryable: isApi ? err.retryable : true,
+            retryText: trimmed,
+          },
+        },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function sendTextQuote(text: string, overrideMode?: ChatMode) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
@@ -725,7 +849,12 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
       activeMode === 'quote' &&
       lastAgent?.response?.status === 'NEEDS_CLARIFICATION' &&
       lastAgent.response.quote?.rawRequest
-        ? lastAgent.response.quote.rawRequest
+        ? {
+            rawRequest: lastAgent.response.quote.rawRequest,
+            shopSlug: lastAgent.response.shop?.slug || selectedShop,
+            shopName:
+              lastAgent.response.shop?.name || activeShop?.name || 'selected shop',
+          }
         : null;
 
     setMessages((prev) => [
@@ -733,8 +862,33 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
       { id: `u-${Date.now()}`, sender: 'user', text: trimmed },
     ]);
     setInput('');
-    setSending(true);
     setMicError(null);
+
+    if (pendingClarification) {
+      await requestSingleShopQuote(
+        pendingClarification.shopSlug,
+        pendingClarification.shopName,
+        pendingClarification.rawRequest,
+        [trimmed],
+        false,
+      );
+      return;
+    }
+
+    if (activeMode === 'quote' && directQuoteShop) {
+      const target = directQuoteShop;
+      setDirectQuoteShop(null);
+      await requestSingleShopQuote(
+        target.slug,
+        target.name,
+        trimmed,
+        undefined,
+        false,
+      );
+      return;
+    }
+
+    setSending(true);
 
     try {
       if (activeMode === 'ask') {
@@ -1354,6 +1508,21 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">
+            {chatMode === 'quote' && directQuoteShop && (
+              <div className="mx-2 mt-1 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-1.5 text-[11px] text-amber-950">
+                <span className="truncate font-medium">
+                  Direct quote from <strong>{directQuoteShop.name}</strong> (enables Order Confirmation)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDirectQuoteShop(null)}
+                  aria-label="Switch back to all-shop broadcast"
+                  className="shrink-0 font-semibold text-amber-900 underline underline-offset-2 hover:text-carbon-900"
+                >
+                  All shops
+                </button>
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               rows={1}
@@ -1363,7 +1532,9 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
               placeholder={
                 chatMode === 'ask'
                   ? 'Ask about prices, top suppliers near me, or estimate a bundle (EN / አማርኛ)...'
-                  : 'List materials & quantities — e.g. 20 bags Dangote cement, 10 pcs rebar 12mm...'
+                  : directQuoteShop
+                    ? `List materials & quantities for ${directQuoteShop.name}...`
+                    : 'List materials & quantities — e.g. 20 bags Dangote cement, 10 pcs rebar 12mm...'
               }
               className="max-h-40 w-full resize-none overflow-hidden bg-transparent px-4 pt-3 pb-1.5 font-ethiopic text-[15px] leading-relaxed text-carbon-900 placeholder:text-ink-400 focus:outline-none"
             />
@@ -1410,7 +1581,10 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                   </button>
                   <button
                     type="button"
-                    onClick={() => setChatMode('ask')}
+                    onClick={() => {
+                      setChatMode('ask');
+                      setDirectQuoteShop(null);
+                    }}
                     className={`whitespace-nowrap rounded-full px-2.5 py-1 transition-all sm:px-3 ${
                       chatMode === 'ask'
                         ? 'bg-carbon-900 text-brand-amber shadow-xs'
@@ -1641,12 +1815,43 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
 
                         {msg.broadcastResponse &&
                           msg.broadcastResponse.sentCount > 0 && (
-                          <div className="mt-3 overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50/70 px-4 py-3">
+                          <div
+                            className={`mt-3 overflow-hidden rounded-2xl border bg-white shadow-xs ${
+                              msg.broadcastResponse.warnings &&
+                              msg.broadcastResponse.warnings.length > 0
+                                ? 'border-amber-300'
+                                : 'border-emerald-200'
+                            }`}
+                          >
+                            <div
+                              className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 ${
+                                msg.broadcastResponse.warnings &&
+                                msg.broadcastResponse.warnings.length > 0
+                                  ? 'border-amber-200 bg-amber-50/80'
+                                  : 'border-emerald-100 bg-emerald-50/70'
+                              }`}
+                            >
                               <div className="flex items-center gap-2">
-                                <CheckCircleIcon className="h-4 w-4 text-emerald-700" />
-                                <p className="font-display text-xs font-bold text-emerald-950">
-                                  Quote Broadcast Confirmed ·{' '}
+                                <CheckCircleIcon
+                                  className={`h-4 w-4 ${
+                                    msg.broadcastResponse.warnings &&
+                                    msg.broadcastResponse.warnings.length > 0
+                                      ? 'text-amber-700'
+                                      : 'text-emerald-700'
+                                  }`}
+                                />
+                                <p
+                                  className={`font-display text-xs font-bold ${
+                                    msg.broadcastResponse.warnings &&
+                                    msg.broadcastResponse.warnings.length > 0
+                                      ? 'text-amber-950'
+                                      : 'text-emerald-950'
+                                  }`}
+                                >
+                                  {msg.broadcastResponse.warnings &&
+                                  msg.broadcastResponse.warnings.length > 0
+                                    ? 'Quote Broadcast Sent · Review Needed · '
+                                    : 'Quote Broadcast Confirmed · '}
                                   {msg.broadcastResponse.sentCount}{' '}
                                   {msg.broadcastResponse.sentCount === 1
                                     ? 'shop'
@@ -1682,6 +1887,23 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                 </button>
                               </div>
                             </div>
+
+                            {msg.broadcastResponse.warnings &&
+                              msg.broadcastResponse.warnings.length > 0 && (
+                                <div className="border-b border-amber-200 bg-amber-50/60 px-4 py-3 text-xs text-amber-950">
+                                  <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-amber-800">
+                                    Important Guardrail Notice
+                                  </p>
+                                  <ul className="mt-1.5 space-y-1.5 leading-relaxed">
+                                    {msg.broadcastResponse.warnings.map((w) => (
+                                      <li key={w.code} className="flex items-start gap-2">
+                                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600" />
+                                        <span>{w.message}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
 
                             {/* Clean spell-corrected quote shown back to buyer */}
                             <div className="border-b border-stone-100 bg-stone-50/60 px-4 py-3">
@@ -1774,16 +1996,33 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                             Est. {formatEtb(s.subtotal)}
                                           </span>
                                         ) : null}
-                                        {mapUrl && (
-                                          <a
-                                            href={mapUrl}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
+                                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                          {mapUrl && (
+                                            <a
+                                              href={mapUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
+                                            >
+                                              Map pin →
+                                            </a>
+                                          )}
+                                          <button
+                                            type="button"
+                                            disabled={sending}
+                                            onClick={() =>
+                                              void requestSingleShopQuote(
+                                                s.slug,
+                                                s.name,
+                                                msg.broadcastResponse!.correctedRequest ||
+                                                  msg.broadcastResponse!.originalRequest,
+                                              )
+                                            }
+                                            className="rounded-lg bg-carbon-900 px-2.5 py-1 text-[10px] font-semibold text-brand-amber transition-colors hover:bg-carbon-800 disabled:opacity-50"
                                           >
-                                            Map pin →
-                                          </a>
-                                        )}
+                                            Quote &amp; Order →
+                                          </button>
+                                        </div>
                                       </div>
                                     </div>
                                   );
@@ -2040,12 +2279,13 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                     {lead.shopSlug && (
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          setSelectedShop(lead.shopSlug!);
-                                          setChatMode('quote');
-                                          setInput(`Quote from ${lead.shopName}: `);
-                                          textareaRef.current?.focus();
-                                        }}
+                                        onClick={() =>
+                                          selectShopForDirectQuote(
+                                            lead.shopSlug!,
+                                            lead.shopName,
+                                            `Quote from ${lead.shopName}: `,
+                                          )
+                                        }
                                         className="rounded-lg bg-carbon-900 px-3 py-1.5 text-[11px] font-semibold text-brand-amber hover:bg-carbon-800"
                                       >
                                         Quote this shop
@@ -2060,10 +2300,11 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                       focusedKey={lead.shopSlug || lead.shopName}
                                       onQuoteShop={(r) => {
                                         if (!r.shopSlug) return;
-                                        setSelectedShop(r.shopSlug);
-                                        setChatMode('quote');
-                                        setInput(`Quote from ${r.shopName}: `);
-                                        textareaRef.current?.focus();
+                                        selectShopForDirectQuote(
+                                          r.shopSlug,
+                                          r.shopName,
+                                          `Quote from ${r.shopName}: `,
+                                        );
                                       }}
                                     />
                                   </div>
@@ -2161,10 +2402,11 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                     }}
                                     onQuoteShop={(r) => {
                                       if (!r.shopSlug) return;
-                                      setSelectedShop(r.shopSlug);
-                                      setChatMode('quote');
-                                      setInput(`Quote ${r.productName} from ${r.shopName}`);
-                                      textareaRef.current?.focus();
+                                      selectShopForDirectQuote(
+                                        r.shopSlug,
+                                        r.shopName,
+                                        `Quote ${r.productName} from ${r.shopName}`,
+                                      );
                                     }}
                                   />
                                 )}
@@ -2329,11 +2571,13 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                         {row.shopSlug && (
                                           <button
                                             type="button"
-                                            onClick={() => {
-                                              setSelectedShop(row.shopSlug!);
-                                              setChatMode('quote');
-                                              setInput(`Quote ${row.productName} from ${row.shopName}`);
-                                            }}
+                                            onClick={() =>
+                                              selectShopForDirectQuote(
+                                                row.shopSlug!,
+                                                row.shopName,
+                                                `Quote ${row.productName} from ${row.shopName}`,
+                                              )
+                                            }
                                             className="rounded-lg bg-carbon-900 px-2.5 py-1 font-semibold text-brand-amber hover:bg-carbon-800"
                                           >
                                             Quote this shop
