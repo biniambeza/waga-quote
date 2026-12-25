@@ -36,14 +36,22 @@ export function Navbar() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     if (!isHome) {
-      setScrolled(true);
-      return;
+      queueMicrotask(() => {
+        if (!cancelled) setScrolled(true);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
     const onScroll = () => setScrolled(window.scrollY > 40);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('scroll', onScroll);
+    };
   }, [isHome]);
 
   function handleLogout() {
