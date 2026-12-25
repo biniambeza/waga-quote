@@ -8,6 +8,7 @@ Buyers describe materials in **English, Amharic (`አማርኛ`), mixed text, vo
 
 | Document | Contents |
 | --- | --- |
+| [ai-guide.md](./ai-guide.md) | Detailed guide to everything the AI does, pipeline diagram, guardrails, BOM calculator, and eval harness |
 | [architecture.md](./architecture.md) | System overview, core invariants, tech stack, repo layout, data model, and Mermaid request flow |
 | [features.md](./features.md) | Complete list of built AI, buyer, shop owner, security, billing, and UI features |
 | [api-reference.md](./api-reference.md) | Backend REST API endpoints by module with auth requirements |
