@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -78,6 +79,8 @@ export interface RegisterPendingResponse {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwordService: PasswordService,
@@ -468,7 +471,7 @@ export class AuthService {
       .split(',')[0]
       .trim()
       .replace(/\/+$/, '');
-    await this.mailService
+    const mode = await this.mailService
       .sendCredentialsEmail({
         toEmail: result.user.email,
         shopName: result.shop.name,
@@ -478,9 +481,15 @@ export class AuthService {
         shopTempPassword: loginPasswordPlain,
         loginUrl: `${frontendBase}/dashboard`,
       })
-      .catch(() => {
-        // Non-blocking: still return credentials in response if email fails transiently.
+      .catch((error: unknown) => {
+        this.logger.error(
+          `Failed to email shop credentials to ${result.user.email}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return 'failed' as const;
       });
+    this.logger.log(
+      `Shop credentials email for "${result.shop.name}" (${result.user.email}) -> mode=${mode}`,
+    );
 
     const tokens = this.tokenService.signAccessToken(
       result.user.id,

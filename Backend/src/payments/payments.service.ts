@@ -286,23 +286,28 @@ export class PaymentsService {
       let tempPassword: string | null = null;
       if (!payment.credentialsSent) {
         tempPassword = generateTempPassword();
-        const shopTempPassword = generateTempPassword();
-        const shopUsername =
-          payment.shop.loginUsername ||
-          `${payment.shop.slug.replace(/[^a-z0-9]/g, '').slice(0, 12)}-${randomBytes(2).toString('hex')}`;
-        const [passwordHash, shopPasswordHash] = await Promise.all([
-          this.passwordService.hash(tempPassword),
-          this.passwordService.hash(shopTempPassword),
-        ]);
+        const passwordHash = await this.passwordService.hash(tempPassword);
 
-        await this.prisma.shop.update({
-          where: { id: payment.shopId },
-          data: {
-            loginUsername: shopUsername,
-            loginPasswordHash: shopPasswordHash,
-            mustChangeShopPassword: true,
-          },
-        });
+        // Only generate a shop unlock password if this shop does not already have one,
+        // so we never silently invalidate credentials emailed during shop creation.
+        let shopUsername = payment.shop.loginUsername ?? undefined;
+        let shopTempPassword: string | undefined;
+        if (!payment.shop.loginUsername || !payment.shop.loginPasswordHash) {
+          shopTempPassword = generateTempPassword();
+          shopUsername =
+            payment.shop.loginUsername ||
+            `${payment.shop.slug.replace(/[^a-z0-9]/g, '').slice(0, 12)}-${randomBytes(2).toString('hex')}`;
+          const shopPasswordHash =
+            await this.passwordService.hash(shopTempPassword);
+          await this.prisma.shop.update({
+            where: { id: payment.shopId },
+            data: {
+              loginUsername: shopUsername,
+              loginPasswordHash: shopPasswordHash,
+              mustChangeShopPassword: true,
+            },
+          });
+        }
 
         safeUser = (await this.prisma.user.update({
           where: { id: payment.userId },
