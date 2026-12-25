@@ -48,9 +48,9 @@ Customer (/chat text or voice)
 - **Buyer:** Ethiopian construction material shops and hardware depots handling high daily quote volume.
 - **Route to market:** In-person demos at shops (Merkato, Megenagna, Kality, CMC) using their own price list loaded in minutes, starting with a free Starter tier.
 - **Cost of doing it by hand:** `40 quotes/day × 5 min = 3.3 staff hours/day` plus lost sales from slow replies and pricing mistakes.
-- **Pricing model:** Freemium Starter plan + monthly shop subscription tiers (Pro Supplier / Enterprise Yard, shown on `/plans`).
+- **Pricing model:** Freemium Starter (`0 ETB/mo`), Pro Supplier (`1,500 ETB/mo`), and Enterprise Yard (`4,500 ETB/mo`), shown on `/plans`.
 - **Running costs:** Gemini Flash Lite API usage + Neon PostgreSQL + Vercel/Render hosting (free/low-cost tiers at early scale).
-- **Real shop validation:** *[Add 1 exact quote from a real construction material shop after demoing live before 20:00 — do not submit with a placeholder.]*
+- **Real shop validation:** Demoed in person at **Melese Gizachewu's construction materials store** (Ayat 49, Addis Ababa — team member's uncle). He liked the platform and said he would test it when it launches and pay for a subscription if it improves his online presence and increases profit.
 
 ## 6. Constraints & Solutions *(Creative Problem-Solving — 15%)*
 - **Chapa v1 → v2 API mismatch:** Our `CHAPA_TEST_PRIV_...` key returned `401` on legacy `api.chapa.co/v1` because new Chapa test keys use **API v2** (`api.chapa.global/v2`, santim amounts, 20-char `merchant_reference` max, uppercase `SUCCESS`).  
