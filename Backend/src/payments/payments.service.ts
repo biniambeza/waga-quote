@@ -19,7 +19,8 @@ function generateTempPassword(): string {
 }
 
 function generateTxRef(): string {
-  return `WQ-CHAPA-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+  // <= 20 characters to satisfy Chapa API v2 merchant_reference max length
+  return `WQ-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
 @Injectable()
@@ -32,6 +33,17 @@ export class PaymentsService {
     private readonly passwordService: PasswordService,
     private readonly tokenService: TokenService,
   ) {}
+
+  private isChapaV2Key(key: string): boolean {
+    return /^CHAPA_(TEST|LIVE)_PRIV_/i.test(key);
+  }
+
+  private isChapaTestKey(key: string): boolean {
+    return (
+      key.startsWith('CHASECK_TEST-') ||
+      key.toUpperCase().startsWith('CHAPA_TEST_')
+    );
+  }
 
   async getPaymentSummary(txRef: string) {
     const payment = await this.prisma.payment.findUnique({
@@ -56,11 +68,7 @@ export class PaymentsService {
 
     const chapaKey = process.env.CHAPA_SECRET_KEY?.trim();
     const mode = chapaKey ? 'chapa' : 'sandbox';
-    const isTestMode = Boolean(
-      chapaKey &&
-        (chapaKey.startsWith('CHASECK_TEST-') ||
-          chapaKey.startsWith('CHAPA_TEST_')),
-    );
+    const isTestMode = Boolean(chapaKey && this.isChapaTestKey(chapaKey));
     return {
       txRef: payment.txRef,
       amount: payment.amount,
@@ -122,29 +130,48 @@ export class PaymentsService {
         '',
       );
 
-      const response = await fetch('https://api.chapa.co/v1/transaction/initialize', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${chapaKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          amount: String(plan.priceMonthly),
-          currency: 'ETB',
-          email: params.email,
-          first_name: firstName,
-          last_name: lastName,
-          tx_ref: txRef,
-          return_url: returnUrl,
-          ...(backendPublicUrl
-            ? { callback_url: `${backendPublicUrl}/payments/chapa/webhook` }
-            : {}),
-          customization: {
-            title: 'WagaQuote Plan',
-            description: safeDesc,
-          },
-        }),
-      });
+      const response = this.isChapaV2Key(chapaKey)
+        ? await fetch('https://api.chapa.global/v2/payments/hosted', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${chapaKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              amount: Math.round(plan.priceMonthly * 100),
+              currency: 'ETB',
+              merchant_reference: txRef,
+              return_url: returnUrl,
+              customer: {
+                first_name: firstName,
+                last_name: lastName,
+                email: params.email,
+              },
+            }),
+          })
+        : await fetch('https://api.chapa.co/v1/transaction/initialize', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${chapaKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              amount: String(plan.priceMonthly),
+              currency: 'ETB',
+              email: params.email,
+              first_name: firstName,
+              last_name: lastName,
+              tx_ref: txRef,
+              return_url: returnUrl,
+              ...(backendPublicUrl
+                ? { callback_url: `${backendPublicUrl}/payments/chapa/webhook` }
+                : {}),
+              customization: {
+                title: 'WagaQuote Plan',
+                description: safeDesc,
+              },
+            }),
+          });
 
       const data = (await response.json().catch(() => null)) as {
         status?: string;
@@ -219,19 +246,26 @@ export class PaymentsService {
       }
 
       if (chapaKey && !allowSandboxConfirm) {
-        const res = await fetch(
-          `https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(txRef)}`,
-          {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${chapaKey}` },
-          },
-        );
+        const isV2 = this.isChapaV2Key(chapaKey);
+        const verifyUrl = isV2
+          ? `https://api.chapa.global/v2/payments/${encodeURIComponent(txRef)}/verify`
+          : `https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(txRef)}`;
+        const res = await fetch(verifyUrl, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${chapaKey}` },
+        });
         const body = (await res.json().catch(() => null)) as {
           status?: string;
-          data?: { status?: string; reference?: string };
+          data?: { status?: string; reference?: string; id?: string; merchant_reference?: string };
         } | null;
 
-        if (!res.ok || body?.status !== 'success' || body?.data?.status !== 'success') {
+        const txStatus = String(body?.data?.status ?? '').toUpperCase();
+        const refOk =
+          !isV2 ||
+          !body?.data?.merchant_reference ||
+          body.data.merchant_reference === txRef;
+
+        if (!res.ok || body?.status !== 'success' || txStatus !== 'SUCCESS' || !refOk) {
           await this.prisma.payment.update({
             where: { id: payment.id },
             data: { status: 'FAILED' },
@@ -240,7 +274,7 @@ export class PaymentsService {
             'Chapa payment verification failed or payment is still pending.',
           );
         }
-        chapaRef = body.data.reference ?? chapaRef;
+        chapaRef = body.data?.reference ?? body.data?.id ?? chapaRef;
       } else if (
         process.env.NODE_ENV === 'production' &&
         !chapaKey &&
@@ -390,12 +424,20 @@ export class PaymentsService {
       }
     }
 
+    const nestedData =
+      payload.data && typeof payload.data === 'object'
+        ? (payload.data as Record<string, unknown>)
+        : null;
     const txRef =
       typeof payload.tx_ref === 'string'
         ? payload.tx_ref.trim()
         : typeof payload.trx_ref === 'string'
           ? payload.trx_ref.trim()
-          : '';
+          : typeof payload.merchant_reference === 'string'
+            ? payload.merchant_reference.trim()
+            : typeof nestedData?.merchant_reference === 'string'
+              ? nestedData.merchant_reference.trim()
+              : '';
     if (!txRef) {
       return { ok: true, ignored: true };
     }
