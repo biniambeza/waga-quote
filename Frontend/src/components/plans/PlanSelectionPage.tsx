@@ -125,8 +125,8 @@ export function PlanSelectionPage() {
             </p>
             <p className="mt-0.5 text-xs text-ink-600">
               Select your growth tier below. Paid packages go straight to{' '}
-              <strong>Chapa checkout</strong> — after verification, we email your
-              shop login username &amp; password and open your dashboard.
+              <strong>Chapa Checkout (Sandbox / Test Mode)</strong> — no real
+              money is charged during this hackathon demo.
             </p>
           </div>
           {shopId && (
