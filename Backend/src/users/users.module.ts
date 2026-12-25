@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { MailModule } from '../mail/mail.module.js';
 import { AuthController } from './controllers/auth.controller.js';
 import { UsersController } from './controllers/users.controller.js';
 import { AuthGuard } from './guards/auth.guard.js';
@@ -11,6 +12,7 @@ import { TokenService } from './services/token.service.js';
 import { UsersService } from './services/users.service.js';
 
 @Module({
+  imports: [MailModule],
   controllers: [AuthController, UsersController],
   providers: [
     PasswordService,
