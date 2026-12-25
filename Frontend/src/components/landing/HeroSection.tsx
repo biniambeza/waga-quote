@@ -23,7 +23,7 @@ export function HeroSection() {
       <div className="relative mx-auto w-full max-w-6xl px-4 pb-16 pt-28 sm:px-6 sm:pb-24 sm:pt-36 md:pb-28 md:pt-40 lg:px-8">
         <div className="max-w-2xl">
           <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-amber">
-            Addis Ababa · Construction Supply Network
+            Addis Ababa · Demo Using Sample Shop Catalogs
           </p>
 
           <h1 className="mt-5 font-display text-4xl font-bold leading-[1.05] tracking-tight text-white sm:text-5xl lg:text-6xl">
@@ -33,7 +33,7 @@ export function HeroSection() {
           <p className="mt-5 max-w-xl text-base leading-relaxed text-stone-200 sm:text-lg">
             Ask in English or{' '}
             <span className="font-ethiopic text-white">አማርኛ</span> by text or
-            voice. Compare live prices from registered Addis Ababa suppliers,
+            voice. Compare prices from sample Addis Ababa supplier catalogs,
             pin every yard on the map, and send clean quotes directly to shops.
           </p>
 
@@ -55,7 +55,7 @@ export function HeroSection() {
           <div className="mt-12 grid max-w-md grid-cols-3 gap-6 border-t border-white/20 pt-6">
             <div>
               <p className="font-display text-2xl font-bold text-white">10+</p>
-              <p className="mt-0.5 text-xs text-stone-300">Active yards</p>
+              <p className="mt-0.5 text-xs text-stone-300">Sample demo yards</p>
             </div>
             <div>
               <p className="font-display text-2xl font-bold text-white">EN / አማ</p>
