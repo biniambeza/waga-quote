@@ -320,6 +320,155 @@ export class QuotesService {
         : snapshots;
     const promptSnapshots = areaSnapshots.length > 0 ? areaSnapshots : snapshots;
 
+    // Deterministic engineering BOM short-circuit: when dimensions match a known job
+    // (concrete slab, block wall, plastering), never let the LLM override quantities or append refusals.
+    const bom = calculateEngineeringBom(trimmed);
+    if (bom) {
+      const searchShops = areaSnapshots.length > 0 ? areaSnapshots : snapshots;
+      const lines: ProjectEstimateLine[] = [];
+
+      // Prefer a single shop that stocks ALL BOM items at lowest total; otherwise fall back per item.
+      const completeCandidates = searchShops
+        .map((s) => {
+          const matched: Array<{
+            req: (typeof bom.items)[number];
+            prod: (typeof s.products)[number];
+          }> = [];
+          for (const req of bom.items) {
+            const p =
+              s.products.find(
+                (prod) =>
+                  prod.nameEn.toLowerCase() === req.productName.toLowerCase() &&
+                  (!req.unit || prod.unit.toLowerCase() === req.unit.toLowerCase()),
+              ) ??
+              s.products.find(
+                (prod) =>
+                  prod.nameEn.toLowerCase().includes(req.productName.toLowerCase()) ||
+                  req.productName.toLowerCase().includes(prod.nameEn.toLowerCase()),
+              );
+            if (!p) return null;
+            matched.push({ req, prod: p });
+          }
+          const subtotal = matched.reduce(
+            (sum, m) => sum + m.prod.price * Math.max(1, Math.round(m.req.quantity)),
+            0,
+          );
+          const allInStock = matched.every((m) => m.prod.inStock);
+          return { shop: s, matched, subtotal, allInStock };
+        })
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+        .sort((a, b) => {
+          if (a.allInStock !== b.allInStock) return a.allInStock ? -1 : 1;
+          return a.subtotal - b.subtotal;
+        });
+
+      if (completeCandidates.length > 0) {
+        const best = completeCandidates[0];
+        for (const m of best.matched) {
+          const qty = Math.max(1, Math.round(m.req.quantity));
+          lines.push({
+            productName: m.prod.nameEn,
+            unit: m.prod.unit,
+            quantity: qty,
+            unitPriceEtb: m.prod.price,
+            lineTotalEtb: m.prod.price * qty,
+            shopName: best.shop.name,
+            shopSlug: best.shop.slug,
+            inStock: m.prod.inStock,
+            stockQty: m.prod.stockQty,
+            productImageUrl: m.prod.photoUrl ?? best.shop.shopPhotoUrl ?? null,
+          });
+        }
+      } else {
+        for (const req of bom.items) {
+          let bestShop: (typeof snapshots)[number] | null = null;
+          let bestProd: (typeof snapshots)[number]['products'][number] | null = null;
+          for (const s of searchShops) {
+            const p =
+              s.products.find(
+                (prod) =>
+                  prod.nameEn.toLowerCase() === req.productName.toLowerCase() &&
+                  (!req.unit || prod.unit.toLowerCase() === req.unit.toLowerCase()),
+              ) ??
+              s.products.find(
+                (prod) =>
+                  prod.nameEn.toLowerCase().includes(req.productName.toLowerCase()) ||
+                  req.productName.toLowerCase().includes(prod.nameEn.toLowerCase()),
+              );
+            if (!p) continue;
+            if (!bestProd || (p.inStock && !bestProd.inStock) || (p.inStock === bestProd.inStock && p.price < bestProd.price)) {
+              bestShop = s;
+              bestProd = p;
+            }
+          }
+          if (bestShop && bestProd) {
+            const qty = Math.max(1, Math.round(req.quantity));
+            lines.push({
+              productName: bestProd.nameEn,
+              unit: bestProd.unit,
+              quantity: qty,
+              unitPriceEtb: bestProd.price,
+              lineTotalEtb: bestProd.price * qty,
+              shopName: bestShop.name,
+              shopSlug: bestShop.slug,
+              inStock: bestProd.inStock,
+              stockQty: bestProd.stockQty,
+              productImageUrl: bestProd.photoUrl ?? bestShop.shopPhotoUrl ?? null,
+            });
+          }
+        }
+      }
+
+      let projectEstimate: ProjectEstimateSummary | null = null;
+      if (lines.length > 0) {
+        const subtotalEtb = lines.reduce((sum, l) => sum + l.lineTotalEtb, 0);
+        const uniqueSlugs = Array.from(new Set(lines.map((l) => l.shopSlug)));
+        const singleShop =
+          uniqueSlugs.length === 1
+            ? snapshots.find((s) => s.slug === uniqueSlugs[0]) ?? null
+            : null;
+        const deliveryFeeEtb = singleShop ? singleShop.deliveryFee : null;
+        const deliveryFeeLabel =
+          uniqueSlugs.length > 1
+            ? 'Multiple shops (confirmed per shop)'
+            : deliveryFeeEtb === null
+              ? 'Unknown (Owner confirms)'
+              : `${deliveryFeeEtb.toLocaleString('en-US')} ETB`;
+        const totalEtb =
+          deliveryFeeEtb !== null ? subtotalEtb + deliveryFeeEtb : null;
+
+        projectEstimate = {
+          lines,
+          subtotalEtb,
+          deliveryFeeEtb,
+          deliveryFeeLabel,
+          totalEtb,
+          currency: 'ETB',
+          note:
+            totalEtb === null
+              ? 'Calculated strictly from live database unit prices. Delivery fee is confirmed by the shop owner.'
+              : 'Calculated strictly from live database unit prices including flat delivery fee.',
+        };
+      }
+
+      return {
+        onTopic: true,
+        mode: 'PROJECT_ESTIMATE' as const,
+        answer: `${bom.summary}\n\nEstimate below is calculated strictly by backend code from live shop catalogs (no AI math).`,
+        comparison: [],
+        priceInsight: null,
+        comparisonWinner: null,
+        projectEstimate,
+        budgetNotice: null,
+        followUpSuggestions: [
+          'Show cheapest supplier for each item in this list',
+          'Compare Dangote vs Derba cement prices',
+          'Top 10 suppliers near me',
+        ],
+        buyerLocationUsed: hasUserCoords,
+      };
+    }
+
     const aiResult = await this.geminiService.answerShopQuestion(
       trimmed,
       promptSnapshots,
@@ -338,8 +487,36 @@ export class QuotesService {
         ? Boolean(aiResult.queryMeta.budgetInclusive)
         : Boolean(budgetMatch && /<=|max|maximum/i.test(budgetMatch[0]));
 
-    // Enrich AI comparison rows with exact verified DB fields (logo, photo, coords, delivery fee, distance, verified price).
-    const enrichedRaw = aiResult.comparison
+    const buildComparisonRow = (
+      shop: (typeof snapshots)[number],
+      prod: (typeof snapshots)[number]['products'][number],
+    ) => ({
+      shopName: shop.name,
+      shopSlug: shop.slug,
+      logoUrl: shop.logoUrl,
+      shopPhotoUrl: shop.shopPhotoUrl ?? null,
+      productImageUrl: prod.photoUrl ?? shop.shopPhotoUrl ?? null,
+      planTier: shop.planTier,
+      productName: prod.nameEn,
+      unit: prod.unit,
+      priceEtb: prod.price,
+      inStock: prod.inStock,
+      stockQty: prod.stockQty,
+      location: shop.location,
+      address: shop.address,
+      latitude: shop.latitude,
+      longitude: shop.longitude,
+      deliveryFeeEtb: shop.deliveryFee,
+      deliveryFeeLabel:
+        shop.deliveryFee === null
+          ? 'Unknown (Owner confirms)'
+          : `${shop.deliveryFee.toLocaleString('en-US')} ETB`,
+      distanceKm: shop.distanceKm,
+    });
+
+    // Enrich AI comparison rows with exact verified DB fields and deduplicate (shop, product, unit).
+    const seenRowKeys = new Set<string>();
+    const enrichedDeduped = aiResult.comparison
       .map((row) => {
         const shop =
           snapshots.find((s) => row.shopSlug && s.slug === row.shopSlug) ??
@@ -361,28 +538,32 @@ export class QuotesService {
             row.productName.toLowerCase().includes(p.nameEn.toLowerCase()),
           );
 
-        return {
-          ...row,
-          shopSlug: shop.slug,
-          logoUrl: shop.logoUrl,
-          shopPhotoUrl: shop.shopPhotoUrl ?? null,
-          productImageUrl:
-            matchedProduct?.photoUrl ?? shop.shopPhotoUrl ?? null,
-          planTier: shop.planTier,
-          priceEtb: matchedProduct ? matchedProduct.price : row.priceEtb,
-          inStock: matchedProduct ? matchedProduct.inStock : row.inStock,
-          stockQty: matchedProduct ? matchedProduct.stockQty : row.stockQty,
-          location: shop.location,
-          address: shop.address,
-          latitude: shop.latitude,
-          longitude: shop.longitude,
-          deliveryFeeEtb: shop.deliveryFee,
-          deliveryFeeLabel:
-            shop.deliveryFee === null
-              ? 'Unknown (Owner confirms)'
-              : `${shop.deliveryFee.toLocaleString('en-US')} ETB`,
-          distanceKm: shop.distanceKm,
-        };
+        return matchedProduct
+          ? buildComparisonRow(shop, matchedProduct)
+          : {
+              ...row,
+              shopSlug: shop.slug,
+              logoUrl: shop.logoUrl,
+              shopPhotoUrl: shop.shopPhotoUrl ?? null,
+              productImageUrl: shop.shopPhotoUrl ?? null,
+              planTier: shop.planTier,
+              location: shop.location,
+              address: shop.address,
+              latitude: shop.latitude,
+              longitude: shop.longitude,
+              deliveryFeeEtb: shop.deliveryFee,
+              deliveryFeeLabel:
+                shop.deliveryFee === null
+                  ? 'Unknown (Owner confirms)'
+                  : `${shop.deliveryFee.toLocaleString('en-US')} ETB`,
+              distanceKm: shop.distanceKm,
+            };
+      })
+      .filter((row) => {
+        const k = `${(row.shopSlug || row.shopName).toLowerCase()}|${row.productName.toLowerCase()}|${row.unit.toLowerCase()}`;
+        if (seenRowKeys.has(k)) return false;
+        seenRowKeys.add(k);
+        return true;
       })
       .filter((row) =>
         maxBudget !== null && Number.isFinite(maxBudget)
@@ -390,8 +571,70 @@ export class QuotesService {
             ? row.priceEtb <= maxBudget
             : row.priceEtb < maxBudget
           : true,
-      )
-      .slice(0, 10);
+      );
+
+    // Balance multi-material queries (e.g. "blkt 20cm and ashw") so every requested material appears.
+    const multiMaterialMatchers: Array<{
+      queryRe: RegExp;
+      prodRe: RegExp;
+    }> = [
+      { queryRe: /\b(?:block|blkt|bloket)\s*20|20\s*cm|ብሎኬት\s*20/i, prodRe: /block.*20|hcb.*20/i },
+      { queryRe: /\b(?:block|blkt|bloket)\s*15|15\s*cm|ብሎኬት\s*15/i, prodRe: /block.*15|hcb.*15/i },
+      { queryRe: /\b(?:sand|ashw|ashewa)\b|አሸዋ/i, prodRe: /\bsand\b/i },
+      { queryRe: /\b(?:gravel|aggregate|ttr|teter)\b|ጠጠር/i, prodRe: /aggregate|gravel/i },
+      { queryRe: /\b(?:rebar|rebr|fero)\s*12|12\s*mm|ባለ\s*12/i, prodRe: /rebar.*12/i },
+      { queryRe: /\b(?:rebar|rebr|fero)\s*10|10\s*mm|ባለ\s*10/i, prodRe: /rebar.*10/i },
+      { queryRe: /\b(?:dangote|dangot)\b|ዳንጎቴ/i, prodRe: /dangote/i },
+      { queryRe: /\b(?:derba|drba)\b|ደርባ/i, prodRe: /derba/i },
+    ];
+    const matchedGroups = multiMaterialMatchers.filter((m) => m.queryRe.test(trimmed));
+    let enrichedRaw = enrichedDeduped.slice(0, 10);
+
+    if (aiResult.onTopic && matchedGroups.length >= 2) {
+      const missingGroups = matchedGroups.filter(
+        (g) => !enrichedDeduped.some((r) => g.prodRe.test(r.productName)),
+      );
+      if (missingGroups.length > 0) {
+        const perGroup = Math.max(2, Math.floor(10 / matchedGroups.length));
+        const balanced: typeof enrichedDeduped = [];
+        const usedKeys = new Set<string>();
+        const pushUnique = (row: (typeof enrichedDeduped)[number]) => {
+          const k = `${(row.shopSlug || row.shopName).toLowerCase()}|${row.productName.toLowerCase()}|${row.unit.toLowerCase()}`;
+          if (usedKeys.has(k) || balanced.length >= 10) return;
+          usedKeys.add(k);
+          balanced.push(row);
+        };
+
+        for (const g of matchedGroups) {
+          const existing = enrichedDeduped.filter((r) => g.prodRe.test(r.productName));
+          if (existing.length > 0) {
+            for (const r of existing.slice(0, perGroup)) pushUnique(r);
+          } else {
+            const dbRows: typeof enrichedDeduped = [];
+            for (const s of promptSnapshots) {
+              const p = s.products.find((prod) => g.prodRe.test(prod.nameEn));
+              if (!p) continue;
+              if (
+                maxBudget !== null &&
+                Number.isFinite(maxBudget) &&
+                !(isInclusiveBudget ? p.price <= maxBudget : p.price < maxBudget)
+              ) {
+                continue;
+              }
+              dbRows.push(buildComparisonRow(s, p));
+            }
+            dbRows.sort((a, b) => {
+              if (a.inStock !== b.inStock) return a.inStock ? -1 : 1;
+              return a.priceEtb - b.priceEtb;
+            });
+            for (const r of dbRows.slice(0, perGroup)) pushUnique(r);
+          }
+        }
+        if (balanced.length > 0) {
+          enrichedRaw = balanced;
+        }
+      }
+    }
 
     let budgetNotice: string | null = null;
     if (
@@ -444,12 +687,9 @@ export class QuotesService {
       };
     }
 
-    // Deterministic project / engineering BOM estimate calculation (zero AI math).
-    const bom = calculateEngineeringBom(trimmed);
-    const effectiveEstimateRequests =
-      bom && (!aiResult.estimateRequests || aiResult.estimateRequests.length === 0)
-        ? bom.items
-        : aiResult.estimateRequests ?? [];
+    // Deterministic project estimate calculation (zero AI math).
+    // (Engineering BOM queries are already handled deterministically above.)
+    const effectiveEstimateRequests = aiResult.estimateRequests ?? [];
 
     let projectEstimate: ProjectEstimateSummary | null = null;
     if (effectiveEstimateRequests.length > 0) {
@@ -617,11 +857,6 @@ export class QuotesService {
 
       return {
         ...aiResult,
-        onTopic: bom ? true : aiResult.onTopic,
-        mode: bom ? ('PROJECT_ESTIMATE' as const) : aiResult.mode,
-        answer: bom
-          ? `${bom.summary}\n\n${aiResult.answer}`
-          : aiResult.answer,
         comparison: finalComparison,
         priceInsight,
         comparisonWinner,
