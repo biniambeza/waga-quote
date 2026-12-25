@@ -58,7 +58,8 @@ Construction material shops prepare quotes by hand. Staff read messages, look up
 - **Deterministic Pricing & Guardrails:** Strict unit-family compatibility (`50 kg bag` / `ከረጢት` / `ጆንያ` ≠ `quintal` / `ኩንታል`), `null` delivery fee shown as `Unknown` (never `0`), `priceUpdatedAt` on every item, 48-hour `validUntil`, and automatic owner escalation for unknown items or discount requests.
 - **Order Confirmation & Tracking (`/order`):** Guest checkout (`Confirm Order` on any single-shop `READY` quote) for Pickup or Delivery, unique `WQ-XXXXXX` reference code, and `/order?code=...` auto-lookup showing `PENDING`, `CONFIRMED`, or `REJECTED` (with reason).
 - **Shop Owner Portal (`/login` → `/dashboard`):** JWT + RBAC (`USER`, `SHOP_OWNER`, `ADMIN`), **`Orders`** tab (confirm/reject with required reason + answer `NEEDS_OWNER` escalations), **`Quotes`** tab (email replies), **`Products & Stock`** tab (CRUD + bulk `.xlsx` import), analytics dashboard, and Cloudinary image uploads.
-- **Subscription Plans & Checkout (`/plans`, `/checkout`):** Chapa v1 checkout integration with webhook verification and clearly labeled **Sandbox / Test Mode** when no live Chapa key is configured.
+- **Subscription Plans & Checkout (`/plans`, `/checkout`):** Live **Chapa API v2 Test Mode** (`api.chapa.global/v2`) hosted checkout redirect, verification (`SUCCESS`), and webhook handling—with clearly labeled **Test Mode** badges (no real charges) and optional `ALLOW_SANDBOX_PAYMENTS=true` fallback.
+- **Email Delivery (OTP, Credentials & Quote Replies):** **Brevo HTTPS API** (port `443`, works on Render Free Tier to any email address), with Gmail SMTP (local dev) and Resend HTTPS fallbacks.
 
 ---
 
@@ -68,7 +69,7 @@ Construction material shops prepare quotes by hand. Staff read messages, look up
 - **Backend:** NestJS 12 (TypeScript, ESM), Prisma 7 (`@prisma/adapter-pg`), Vitest (32 passing unit tests)
 - **AI / NLU:** Google Gemini API (`@google/genai`, `gemini-3.5-flash-lite`) with automatic OpenRouter fallback (`gemma-4-31b-it:free` → `gemma-4-26b-a4b-it:free` → `openrouter/free`)
 - **Database:** Neon PostgreSQL (`eu-central-1`)
-- **Media & Payments:** Cloudinary (product/shop images), Chapa API v1 (test/sandbox mode), Resend (email OTP)
+- **Media, Email & Payments:** Cloudinary (product/shop images), Brevo HTTPS API (email OTP, credentials & quote replies; Gmail SMTP/Resend fallback), Chapa API v2 Test Mode (hosted checkout & verification)
 - **Hosting:** Vercel (`Frontend/`) and Render (`Backend/`)
 
 ---
@@ -105,16 +106,18 @@ flowchart TD
 3. **Broken clarification follow-ups (`"yes"` treated as a new request):**  
    When a customer replied `"yes"` to a `NEEDS_CLARIFICATION` prompt, the AI-generated frontend sent `"yes"` as a standalone request and replied *"I could not find any construction materials in that message."*  
    *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to detect a pending `NEEDS_CLARIFICATION` turn and automatically route the reply with the original `rawRequest`, `shopSlug`, and `clarifications: [reply]` via `requestSingleShopQuote`.
-3. **Deprecated Gemini model & React lint bug:**  
+4. **Deprecated Gemini model & React lint bug:**  
    The scaffolded code targeted `gemini-2.5-flash` (which returned `404` on new Google AI Studio keys) and placed synchronous `setState` calls inside `useEffect` in `OwnerDashboard.tsx` and `OrderLookup.tsx`.  
    *Fix:* Switched to `gemini-3.5-flash-lite` (verified live) and wrapped effect state updates in `queueMicrotask` with cancellation guards.
 
 ---
 
-## 8. One Constraint & How We Solved It
+## 8. Constraints & How We Solved Them
 
-- **Constraint:** Our Chapa merchant account stayed *"waiting for analysis"*, blocking access to a live `CHAPA_SECRET_KEY` test key during the 48-hour hackathon.
-- **Solution:** Built a clean **sandbox fallback mode** in `Backend/src/payments/payments.service.ts` (`const mode = chapaKey ? 'chapa' : 'sandbox'`) so the subscription/checkout flow stays testable end-to-end without taking real payments (compliant with hackathon rules).
+- **Constraint 1 — Chapa v1 → v2 key mismatch:** Our Chapa test key (`CHAPA_TEST_PRIV_...`) failed with `401` on legacy `api.chapa.co/v1/transaction/initialize` because new Chapa test keys use **API v2** (`api.chapa.global/v2`, integer santim amounts, 20-char `merchant_reference` max, uppercase `SUCCESS`).  
+  *Solution:* Added dual v1/v2 support in `Backend/src/payments/payments.service.ts` with 18-char `WQ-<base36>-<hex>` references, verified live end-to-end against `checkout.chapa.global/test/...` (plus an opt-in `ALLOW_SANDBOX_PAYMENTS=true` fallback).
+- **Constraint 2 — Render Free Tier blocks outbound SMTP (`25`/`465`/`587`):** Gmail SMTP worked locally but hung indefinitely on Render Free Tier during `/register`, and Resend's default `onboarding@resend.dev` sender restricts recipients to the account owner.  
+  *Solution:* Added `5s` SMTP timeouts + wired the **Brevo HTTPS API** (port `443`, free 300 emails/day to any email address) in `Backend/src/mail/mail.service.ts`, verified live on Render.
 
 ---
 
@@ -132,7 +135,7 @@ flowchart TD
 
 - **Public / sample data only:** The 10 clean sample demo shops and product catalogs are synthetic Ethiopian construction material price lists (no private groups, logins, personal emails, or leaked data).
 - **No personal details collected:** Customers request quotes and order in guest mode with **no phone numbers** required.
-- **Secrets stay server-side:** API keys (`DATABASE_URL`, `GEMINI_API_KEY`, `JWT_SECRET`, `RESEND_API_KEY`, `CLOUDINARY_*`) live only in environment variables and are gitignored.
+- **Secrets stay server-side:** API keys (`DATABASE_URL`, `GEMINI_API_KEY`, `JWT_SECRET`, `BREVO_API_KEY`, `RESEND_API_KEY`, `CHAPA_SECRET_KEY`, `CLOUDINARY_*`) live only in environment variables and are gitignored.
 - **No real payments taken:** Chapa runs strictly in test/sandbox mode.
 
 ---
