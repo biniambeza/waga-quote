@@ -162,10 +162,59 @@ export class MailService {
     text: string;
     consoleLabel: string;
   }): Promise<MailDeliveryMode> {
+    const brevoApiKey = process.env.BREVO_API_KEY?.trim();
+    const brevoSenderEmail =
+      process.env.BREVO_SENDER_EMAIL?.trim() ||
+      process.env.GMAIL_USER?.trim() ||
+      '';
+    const brevoSenderName =
+      process.env.BREVO_SENDER_NAME?.trim() || 'Waga Quote';
     const gmailUser = process.env.GMAIL_USER?.trim();
     const gmailAppPassword = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '');
     const apiKey = process.env.RESEND_API_KEY?.trim();
 
+    // 1. Brevo HTTPS API (port 443 — works on Render Free Tier & sends to ANY email address)
+    if (brevoApiKey && brevoSenderEmail) {
+      const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoApiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: brevoSenderName, email: brevoSenderEmail },
+          to: [{ email: input.toEmail }],
+          subject: input.subject,
+          htmlContent: input.html,
+          textContent: input.text,
+        }),
+      });
+
+      if (brevoRes.ok) {
+        this.logger.log(
+          `Email sent via Brevo HTTPS API (${brevoSenderEmail}) -> ${input.toEmail}`,
+        );
+        return 'resend';
+      }
+
+      const errorText = await brevoRes.text().catch(() => '');
+      this.logger.error(`Brevo API error (${brevoRes.status}): ${errorText}`);
+      if (!gmailUser && !apiKey) {
+        if (process.env.NODE_ENV !== 'production') {
+          this.logger.log(
+            `\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${input.consoleLabel}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+          );
+          return 'console';
+        }
+        throw new ServiceUnavailableException(
+          'Could not send email via Brevo right now. Check BREVO_API_KEY and verified BREVO_SENDER_EMAIL.',
+        );
+      }
+      this.logger.warn(`Falling back from Brevo for ${input.toEmail}...`);
+    }
+
+    // 2. Gmail SMTP (works locally; Render Free Tier blocks outbound port 465)
     if (gmailUser && gmailAppPassword) {
       try {
         const transporter = nodemailer.createTransport({
