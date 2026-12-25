@@ -445,11 +445,12 @@ export class QuotesService {
     }
 
     // Deterministic project / engineering BOM estimate calculation (zero AI math).
+    // When a BOM calculation matches, deterministic code OWNS the entire estimate & answer
+    // so the LLM can never override quantities, drop mortar, or attach false refusal text.
     const bom = calculateEngineeringBom(trimmed);
-    const effectiveEstimateRequests =
-      bom && (!aiResult.estimateRequests || aiResult.estimateRequests.length === 0)
-        ? bom.items
-        : aiResult.estimateRequests ?? [];
+    const effectiveEstimateRequests = bom
+      ? bom.items
+      : aiResult.estimateRequests ?? [];
 
     let projectEstimate: ProjectEstimateSummary | null = null;
     if (effectiveEstimateRequests.length > 0) {
@@ -619,9 +620,7 @@ export class QuotesService {
         ...aiResult,
         onTopic: bom ? true : aiResult.onTopic,
         mode: bom ? ('PROJECT_ESTIMATE' as const) : aiResult.mode,
-        answer: bom
-          ? `${bom.summary}\n\n${aiResult.answer}`
-          : aiResult.answer,
+        answer: bom ? bom.summary : aiResult.answer,
         comparison: finalComparison,
         priceInsight,
         comparisonWinner,
