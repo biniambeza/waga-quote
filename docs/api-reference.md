@@ -29,8 +29,17 @@ Base URL (local): `http://localhost:3001`
 | `POST` | `/quotes/ask` | Optional | Multi-turn AI supplier search, compare, estimate, winner matrix |
 | `POST` | `/quotes/ask/voice` | Optional | Voice input for AI assistant |
 | `POST` | `/quotes/:id/reply-email` | **SHOP_OWNER / ADMIN** | Email reply to buyer's quote request |
+| `PATCH` | `/quotes/:id/answer` | **SHOP_OWNER / ADMIN** | Answer a `NEEDS_OWNER` escalated quote |
 | `GET` | `/quotes/my` | **JWT** | List signed-in user's saved quotes |
 | `GET` | `/quotes/:id` | Public | Fetch single quote by ID |
+
+## Orders (`/orders`)
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/orders` | Public (guest) | Confirm a `READY` single-shop quote (`PICKUP`/`DELIVERY`) and generate `WQ-XXXXXX` |
+| `GET` | `/orders/:referenceCode` | Public (guest) | Look up live order status (`PENDING` / `CONFIRMED` / `REJECTED`) |
+| `PATCH` | `/orders/:id/decision` | **SHOP_OWNER / ADMIN** | Confirm or reject an order (`rejectionReason` required when rejecting) |
 
 ## Shops (`/shops`)
 
@@ -56,6 +65,7 @@ Base URL (local): `http://localhost:3001`
 | `POST` | `/subscriptions/select` | **JWT** | Switch plan (`ACTIVE` for Starter, `PENDING_PAYMENT` for paid) |
 | `POST` | `/payments/chapa/initialize` | Public | Initialize Chapa checkout session |
 | `GET` | `/payments/:txRef` | Public | Get payment invoice summary (`mode`, `isTestMode`) |
-| `GET` | `/payments/chapa/verify/:txRef` | Public | Verify Chapa payment & activate subscription |
-| `POST` | `/payments/chapa/confirm-sandbox/:txRef` | Public | Sandbox only (blocked when `CHAPA_SECRET_KEY` is set) |
+| `GET` | `/payments/chapa/verify/:txRef` | Public | Verify Chapa v2/v1 payment & activate subscription |
+| `POST` | `/payments/chapa/webhook` | Public (signature) | Chapa webhook callback (`tx_ref` / `merchant_reference`) |
+| `POST` | `/payments/chapa/confirm-sandbox/:txRef` | Public | Sandbox only (blocked when `CHAPA_SECRET_KEY` is set; requires `ALLOW_SANDBOX_PAYMENTS=true` in production) |
 | `POST` | `/uploads/image` | **JWT** | Upload image to Cloudinary |
