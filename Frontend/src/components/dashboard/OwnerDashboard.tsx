@@ -41,6 +41,7 @@ type Tab =
   | 'overview'
   | 'products'
   | 'quotes'
+  | 'orders'
   | 'profile'
   | 'plan'
   | 'security'
@@ -74,7 +75,13 @@ export function OwnerDashboard() {
   const [activeShopId, setActiveShopId] = useState<string | undefined>(queryShopId);
   const [data, setData] = useState<ShopDashboardResponse | null>(null);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
-  const [tab, setTab] = useState<Tab>(queryTab === 'add-shop' ? 'add-shop' : 'overview');
+  const [tab, setTab] = useState<Tab>(
+    queryTab === 'add-shop'
+      ? 'add-shop'
+      : queryTab === 'orders'
+        ? 'orders'
+        : 'overview',
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -524,6 +531,7 @@ export function OwnerDashboard() {
     { id: 'overview', label: 'Overview' },
     { id: 'products', label: 'Products & Stock', count: data?.stats.productsCount },
     { id: 'quotes', label: 'Quotes', count: data?.stats.quotesCount },
+    { id: 'orders', label: 'Orders', count: data?.stats.pendingOrdersCount },
     { id: 'profile', label: 'Shop Profile & Map' },
     { id: 'plan', label: 'Plan & Chapa Billing' },
     { id: 'security', label: 'Security & Password' },
@@ -1220,6 +1228,241 @@ export function OwnerDashboard() {
                       </div>
                     );
                   })
+                )}
+              </div>
+            )}
+
+            {/* ORDERS & ESCALATIONS */}
+            {tab === 'orders' && (
+              <div className="space-y-6">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+                    <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                      Pending Orders
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-bold text-carbon-900">
+                      {data?.stats.pendingOrdersCount ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+                    <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                      Confirmed Orders
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-bold text-carbon-900">
+                      {data?.stats.confirmedOrdersCount ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                    <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-500">
+                      Escalations Waiting
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-bold text-carbon-900">
+                      {data?.escalations?.length ?? 0}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Orders Queue */}
+                <div className="space-y-3">
+                  <h2 className="font-display text-lg font-bold text-carbon-900">
+                    Customer Orders
+                  </h2>
+                  {!data?.orders || data.orders.length === 0 ? (
+                    <p className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-sm text-ink-500">
+                      No orders submitted yet. Customers confirm orders from a single-shop quote card on /chat.
+                    </p>
+                  ) : (
+                    data.orders.map((o) => (
+                      <div
+                        key={o.id}
+                        className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-lg bg-stone-100 px-2.5 py-1 font-mono text-sm font-bold text-carbon-900 ring-1 ring-stone-200">
+                                {o.referenceCode}
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                                  o.status === 'CONFIRMED'
+                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                    : o.status === 'REJECTED'
+                                      ? 'bg-red-50 text-red-700 ring-1 ring-red-200'
+                                      : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                                }`}
+                              >
+                                {o.status}
+                              </span>
+                              <span className="rounded-full bg-stone-100 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-ink-600">
+                                {o.deliveryMethod === 'PICKUP'
+                                  ? 'Shop Pickup'
+                                  : 'Delivery'}
+                              </span>
+                            </div>
+                            {o.quote && (
+                              <p className="mt-2 font-ethiopic text-sm font-semibold text-carbon-900">
+                                “{o.quote.correctedRequest || o.quote.rawRequest}”
+                              </p>
+                            )}
+                          </div>
+                          <span className="font-mono text-[11px] text-ink-500">
+                            {formatDate(o.createdAt)}
+                          </span>
+                        </div>
+
+                        {o.quote && (
+                          <div className="mt-3 space-y-2 rounded-xl bg-stone-50 p-3.5 text-xs">
+                            {Array.isArray(o.quote.itemsJson) &&
+                              o.quote.itemsJson.length > 0 && (
+                                <div className="space-y-1 border-b border-stone-200 pb-2">
+                                  {o.quote.itemsJson.map((item) => (
+                                    <div
+                                      key={`${o.id}-${item.productId}-${item.unit}`}
+                                      className="flex justify-between gap-2 text-ink-700"
+                                    >
+                                      <span>
+                                        {item.quantity} × {item.nameEn} ({item.unit})
+                                      </span>
+                                      <span className="font-mono font-semibold text-carbon-900">
+                                        {formatEtb(item.lineTotal)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-ink-600">
+                              <span>
+                                Subtotal: <strong className="text-carbon-900">{formatEtb(o.quote.subtotal)}</strong>
+                              </span>
+                              <span>
+                                Delivery:{' '}
+                                <strong className="text-carbon-900">
+                                  {o.quote.deliveryFee === null
+                                    ? 'Unknown (Owner confirms)'
+                                    : formatEtb(o.quote.deliveryFee)}
+                                </strong>
+                              </span>
+                              <span>
+                                Total:{' '}
+                                <strong className="text-carbon-900">
+                                  {o.quote.total === null
+                                    ? 'Pending confirmation'
+                                    : formatEtb(o.quote.total)}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        {o.customerNote && (
+                          <p className="mt-2.5 text-xs text-ink-700">
+                            <span className="font-semibold text-carbon-900">
+                              Customer note:
+                            </span>{' '}
+                            {o.customerNote}
+                          </p>
+                        )}
+
+                        {o.status === 'REJECTED' && o.rejectionReason && (
+                          <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
+                            <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-red-700">
+                              Rejection Reason
+                            </span>
+                            <p className="mt-0.5">{o.rejectionReason}</p>
+                          </div>
+                        )}
+
+                        {o.status === 'PENDING' && (
+                          <div className="mt-4 flex flex-col gap-2 border-t border-stone-100 pt-3.5 sm:flex-row sm:items-center">
+                            <Button
+                              variant="amber"
+                              size="sm"
+                              onClick={() => void handleOrderDecision(o.id, 'CONFIRM')}
+                            >
+                              Confirm Order
+                            </Button>
+                            <input
+                              type="text"
+                              value={rejectDrafts[o.id] ?? ''}
+                              onChange={(e) =>
+                                setRejectDrafts((prev) => ({
+                                  ...prev,
+                                  [o.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Reason required to reject (e.g. out of stock)"
+                              className="flex-1 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs focus:border-carbon-900 focus:bg-white focus:outline-none"
+                            />
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => void handleOrderDecision(o.id, 'REJECT')}
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Escalations Queue */}
+                {data?.escalations && data.escalations.length > 0 && (
+                  <div className="space-y-3 border-t border-stone-200 pt-5">
+                    <h2 className="font-display text-lg font-bold text-carbon-900">
+                      Needs Owner Answer (Escalations)
+                    </h2>
+                    {data.escalations.map((q) => (
+                      <div
+                        key={q.id}
+                        className="rounded-2xl border border-amber-200 bg-white p-5 shadow-xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-800 ring-1 ring-amber-200">
+                              NEEDS OWNER
+                            </span>
+                            <p className="mt-2 font-ethiopic text-sm font-semibold text-carbon-900">
+                              “{q.rawRequest}”
+                            </p>
+                            {q.notes && q.notes.length > 0 && (
+                              <ul className="mt-2 space-y-1 text-xs text-ink-600">
+                                {q.notes.map((n, i) => (
+                                  <li key={i}>• {n}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                          <span className="font-mono text-[11px] text-ink-500">
+                            {formatDate(q.createdAt)}
+                          </span>
+                        </div>
+                        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                          <input
+                            type="text"
+                            value={replyDrafts[q.id] ?? ''}
+                            onChange={(e) =>
+                              setReplyDrafts((prev) => ({
+                                ...prev,
+                                [q.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Write your answer (e.g. confirmed price, discount decision, availability)…"
+                            className="flex-1 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs focus:border-carbon-900 focus:bg-white focus:outline-none"
+                          />
+                          <Button
+                            variant="amber"
+                            size="sm"
+                            onClick={() => void handleAnswerEscalation(q.id)}
+                          >
+                            Send Answer
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}

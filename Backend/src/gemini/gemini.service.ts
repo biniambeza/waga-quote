@@ -279,6 +279,7 @@ export interface QuoteBroadcastParseResult {
   correctedRequest: string;
   locationFilter: string | null;
   isValidQuote: boolean;
+  discountRequested?: boolean;
   reason?: string;
   items: BroadcastExtractedItem[];
 }
@@ -298,12 +299,14 @@ STRICT RULES:
 1. Fix ALL spelling errors, typos, abbreviations, and messy grammar in English or Amharic (e.g. "dangot simnto" -> "Dangote OPC Cement", "drba" -> "Derba PPC Cement", "rebr 12mm" -> "Rebar 12mm", "blkt" -> "Hollow Concrete Block", "ashw" -> "Washed River Sand", "ttr" -> "Crushed Aggregate (Gravel 02)", "kality" -> "Kality", "20 jonya" -> "20 bags (50 kg)"). Keep the exact meaning, brands, units, and quantities. NEVER invent items or prices.
 2. Extract "locationFilter" ONLY if the buyer explicitly mentions a place/area/neighborhood (compare with known locations: ${JSON.stringify(knownLocations)}). Use the clean neighborhood name (e.g. "Kality", "Bole", "Merkato", "Megenagna"). Otherwise set "locationFilter": null.
 3. Extract each requested item into "items" with clean English name ("itemText"), numeric "quantity" (or null if unspecified), and strict "unit" (e.g. "50 kg bag", "quintal (100 kg)", "12 m bar", "piece", "m³", "sheet", "kg", "gallon (20L)"). Remember: "ጆንያ" (jonya) and "ከረጢት" mean "50 kg bag", strictly NOT "quintal (100 kg)".
-4. Set "isValidQuote": false ONLY if the message is a greeting ("hi", "selam"), random gibberish, or unrelated to construction materials.
-5. Return STRICT JSON ONLY:
+4. Set "discountRequested": true if the buyer asks for a discount, lower price, wholesale deal, "ቅናሽ", "ቀንስልኝ", etc. NEVER apply or promise any discount inside "correctedRequest" or "items".
+5. Set "isValidQuote": false ONLY if the message is a greeting ("hi", "selam"), random gibberish, or unrelated to construction materials.
+6. Return STRICT JSON ONLY:
 {
   "correctedRequest": string,
   "locationFilter": string | null,
   "isValidQuote": boolean,
+  "discountRequested": boolean,
   "reason": string,
   "items": [{ "itemText": string, "quantity": number | null, "unit": string | null }]
 }
@@ -359,6 +362,7 @@ ${rawMessage}`;
         correctedRequest,
         locationFilter,
         isValidQuote: parsed.isValidQuote !== false,
+        discountRequested: Boolean(parsed.discountRequested),
         reason:
           typeof parsed.reason === 'string' && parsed.reason.trim()
             ? parsed.reason.trim()
@@ -373,6 +377,7 @@ ${rawMessage}`;
         correctedRequest: rawMessage.trim(),
         locationFilter: null,
         isValidQuote: rawMessage.trim().length >= 3,
+        discountRequested: false,
         items: [],
       };
     }
