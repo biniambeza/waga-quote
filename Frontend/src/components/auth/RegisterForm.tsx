@@ -68,6 +68,38 @@ export function RegisterForm() {
       });
       setPendingOtp(res);
     } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.message.toLowerCase().includes('not verified')
+      ) {
+        const normalized = email.trim().toLowerCase();
+        try {
+          const resent = await api.resendOtp({ email: normalized });
+          setPendingOtp({
+            requiresVerification: true,
+            email: normalized,
+            deliveryMode: resent.deliveryMode ?? 'resend',
+            expiresInSeconds: resent.expiresInSeconds ?? 600,
+            cooldownSeconds: resent.cooldownSeconds ?? 60,
+            message:
+              resent.message ||
+              'We sent a fresh 6-digit verification code to your email.',
+          });
+          return;
+        } catch {
+          setPendingOtp({
+            requiresVerification: true,
+            email: normalized,
+            deliveryMode: 'resend',
+            expiresInSeconds: 600,
+            cooldownSeconds: 60,
+            message:
+              'This email is already registered but unverified. Click Resend Code to get a new OTP.',
+          });
+          return;
+        }
+      }
+
       setFormError(
         err instanceof ApiError
           ? err.message

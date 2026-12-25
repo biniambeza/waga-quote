@@ -784,6 +784,34 @@ export function OwnerDashboard() {
               </div>
             )}
 
+            {(() => {
+              const newQuoteCount = (data?.quotes ?? []).filter(
+                (q) => q.status === 'READY',
+              ).length;
+              if (newQuoteCount === 0 || tab === 'quotes') return null;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-5 py-3.5 text-xs text-emerald-950">
+                  <div>
+                    <p className="font-display font-bold">
+                      New Quote Announcement · {newQuoteCount} quote
+                      {newQuoteCount === 1 ? '' : 's'} waiting for your reply
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-emerald-800">
+                      Review each buyer&apos;s cleaned material list, address, distance,
+                      and reply directly by email.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('quotes')}
+                    className="rounded-xl bg-carbon-900 px-3.5 py-2 font-semibold text-brand-amber hover:bg-carbon-800"
+                  >
+                    View Quotes
+                  </button>
+                </div>
+              );
+            })()}
+
             {savedToast && (
               <div className="fixed right-5 bottom-5 z-50 inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-carbon-950 px-4 py-2.5 text-xs font-semibold text-white shadow-xl">
                 <CheckCircleIcon className="h-4 w-4 text-emerald-400" />
@@ -1099,12 +1127,34 @@ export function OwnerDashboard() {
                           </span>
                         </div>
 
-                        <div className="mt-2.5 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ink-600">
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-600">
                           {q.buyerEmail && (
                             <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-900 ring-1 ring-amber-200">
-                              Buyer Email: {q.buyerEmail}
+                              Buyer: {q.buyerEmail}
                             </span>
                           )}
+                          {(() => {
+                            const addrNote = (q.notes ?? []).find((n) =>
+                              n.startsWith('Buyer Address:'),
+                            );
+                            const distNote = (q.notes ?? []).find((n) =>
+                              n.startsWith('Distance from buyer:'),
+                            );
+                            return (
+                              <>
+                                {addrNote && (
+                                  <span className="rounded-full bg-stone-100 px-2.5 py-0.5 font-semibold text-carbon-900 ring-1 ring-stone-200">
+                                    {addrNote}
+                                  </span>
+                                )}
+                                {distNote && (
+                                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                                    {distNote}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           {q.subtotal > 0 && (
                             <span>Subtotal: {formatEtb(q.subtotal)}</span>
                           )}

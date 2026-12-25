@@ -12,9 +12,11 @@ import {
   type ProjectEstimateLine,
   type ProjectEstimateSummary,
 } from '../gemini/gemini.service.js';
+import { resolveNeighborhoodAliases } from '../gemini/waga-knowledge.js';
 import { MailService } from '../mail/mail.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { SafeUser } from '../users/users.constants.js';
+import { calculateEngineeringBom } from './bom-calculator.js';
 import { calculateQuote } from './quote-calculator.js';
 
 const DEFAULT_SHOP_SLUG = 'addis-build-supply';
@@ -292,9 +294,10 @@ export class QuotesService {
       };
     });
 
-    // Smart pre-filtering: if the buyer explicitly names a registered neighborhood,
-    // send only matching shops to Gemini to keep prompts compact, fast, and accurate.
+    // Smart pre-filtering: resolve neighborhood names & local aliases (e.g. "akaki" -> Kality,
+    // "ayat" -> CMC, "lebu" -> Jemo) so prompts stay compact, fast, and accurate.
     const queryLower = trimmed.toLowerCase();
+    const aliasAreas = resolveNeighborhoodAliases(trimmed);
     const knownAreas = Array.from(
       new Set(
         snapshots
@@ -302,8 +305,11 @@ export class QuotesService {
           .filter((a) => a.length >= 3),
       ),
     );
-    const mentionedAreas = knownAreas.filter((area) =>
-      queryLower.includes(area.toLowerCase()),
+    const mentionedAreas = Array.from(
+      new Set([
+        ...aliasAreas,
+        ...knownAreas.filter((area) => queryLower.includes(area.toLowerCase())),
+      ]),
     );
     const areaSnapshots =
       mentionedAreas.length > 0
@@ -438,18 +444,32 @@ export class QuotesService {
       };
     }
 
-    // Deterministic project estimate calculation (zero AI math).
+    // Deterministic project / engineering BOM estimate calculation (zero AI math).
+    const bom = calculateEngineeringBom(trimmed);
+    const effectiveEstimateRequests =
+      bom && (!aiResult.estimateRequests || aiResult.estimateRequests.length === 0)
+        ? bom.items
+        : aiResult.estimateRequests ?? [];
+
     let projectEstimate: ProjectEstimateSummary | null = null;
-    if (aiResult.estimateRequests && aiResult.estimateRequests.length > 0) {
+    if (effectiveEstimateRequests.length > 0) {
       const lines: ProjectEstimateLine[] = [];
-      for (const req of aiResult.estimateRequests) {
+      for (const req of effectiveEstimateRequests) {
+        const reqShop =
+          'shopSlug' in req && typeof req.shopSlug === 'string'
+            ? req.shopSlug
+            : undefined;
+        const reqShopName =
+          'shopName' in req && typeof req.shopName === 'string'
+            ? req.shopName
+            : undefined;
         const preferredShop =
-          (req.shopSlug
-            ? snapshots.find((s) => s.slug === req.shopSlug)
+          (reqShop
+            ? snapshots.find((s) => s.slug === reqShop)
             : undefined) ??
-          (req.shopName
+          (reqShopName
             ? snapshots.find(
-                (s) => s.name.toLowerCase() === req.shopName!.toLowerCase(),
+                (s) => s.name.toLowerCase() === reqShopName.toLowerCase(),
               )
             : undefined);
 
@@ -597,6 +617,9 @@ export class QuotesService {
 
       return {
         ...aiResult,
+        answer: bom
+          ? `${bom.summary}\n\n${aiResult.answer}`
+          : aiResult.answer,
         comparison: finalComparison,
         priceInsight,
         comparisonWinner,
@@ -740,6 +763,9 @@ export class QuotesService {
     input: {
       request: string;
       buyerEmail?: string;
+      buyerAddress?: string;
+      userLat?: number | null;
+      userLng?: number | null;
     },
     user: SafeUser | null,
   ) {
@@ -801,10 +827,24 @@ export class QuotesService {
     );
 
     if (!parsed.isValidQuote) {
-      throw new BadRequestException(
-        parsed.reason ||
-          'Please enter a construction material quote request (e.g. "20 bags Dangote cement, 10 pcs rebar 12mm in Kality").',
+      // Auto-route advice, comparison, and general construction questions to the AI assistant
+      // instead of rejecting them when the user stays in Build Quote mode.
+      const assistant = await this.askShopAssistant(
+        rawRequest,
+        undefined,
+        input.userLat ?? null,
+        input.userLng ?? null,
       );
+      return {
+        sentCount: 0,
+        locationFilter: null,
+        originalRequest: rawRequest,
+        correctedRequest: rawRequest,
+        buyerEmail,
+        message: assistant.answer,
+        shops: [],
+        assistantResponse: assistant,
+      };
     }
 
     const filterLower = parsed.locationFilter?.toLowerCase() ?? null;
@@ -831,6 +871,31 @@ export class QuotesService {
       Date.now() + QUOTE_VALIDITY_HOURS * 60 * 60 * 1000,
     );
 
+    const hasCoords =
+      typeof input.userLat === 'number' &&
+      Number.isFinite(input.userLat) &&
+      typeof input.userLng === 'number' &&
+      Number.isFinite(input.userLng);
+
+    const calcDistanceKm = (lat2: number, lon2: number) => {
+      const toRad = (deg: number) => (deg * Math.PI) / 180;
+      const R = 6371;
+      const dLat = toRad(lat2 - input.userLat!);
+      const dLon = toRad(lon2 - input.userLng!);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(input.userLat!)) *
+          Math.cos(toRad(lat2)) *
+          Math.sin(dLon / 2) ** 2;
+      return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
+    };
+
+    const buyerAddress =
+      input.buyerAddress?.trim() ||
+      (hasCoords
+        ? `GPS (${input.userLat!.toFixed(5)}, ${input.userLng!.toFixed(5)})`
+        : parsed.locationFilter || null);
+
     const contacted: Array<{
       id: string;
       slug: string;
@@ -845,6 +910,10 @@ export class QuotesService {
       quoteId: string;
       matchedItemCount: number;
       subtotal: number;
+      deliveryFee: number | null;
+      deliveryFeeLabel: string;
+      total: number | null;
+      distanceKm: number | null;
     }> = [];
 
     const isUnitCompatible = (reqUnit: string | null, prodUnit: string) => {
@@ -908,6 +977,16 @@ export class QuotesService {
         subtotal > 0 && shop.deliveryFee !== null
           ? subtotal + shop.deliveryFee
           : null;
+      const distanceKm =
+        hasCoords &&
+        typeof shop.latitude === 'number' &&
+        typeof shop.longitude === 'number'
+          ? calcDistanceKm(shop.latitude, shop.longitude)
+          : null;
+      const deliveryFeeLabel =
+        shop.deliveryFee === null
+          ? 'Unknown (Owner confirms)'
+          : `${shop.deliveryFee.toLocaleString('en-US')} ETB`;
 
       const created = await this.prisma.quote.create({
         data: {
@@ -926,6 +1005,8 @@ export class QuotesService {
             parsed.locationFilter
               ? `Sent to registered shops in ${parsed.locationFilter}.`
               : 'Sent to all registered shops on WagaQuote.',
+            ...(buyerAddress ? [`Buyer Address: ${buyerAddress}`] : []),
+            ...(distanceKm !== null ? [`Distance from buyer: ${distanceKm} km`] : []),
             ...(matchedItems.length > 0
               ? [`Auto-matched ${matchedItems.length} item(s) from live shop catalog.`]
               : []),
@@ -950,8 +1031,20 @@ export class QuotesService {
         quoteId: created.id,
         matchedItemCount: matchedItems.length,
         subtotal,
+        deliveryFee: shop.deliveryFee,
+        deliveryFeeLabel,
+        total,
+        distanceKm,
       });
     }
+
+    // Sort suppliers by lowest total (when known), then lowest subtotal, then closest distance.
+    contacted.sort((a, b) => {
+      const aVal = a.total ?? (a.subtotal > 0 ? a.subtotal : Number.MAX_SAFE_INTEGER);
+      const bVal = b.total ?? (b.subtotal > 0 ? b.subtotal : Number.MAX_SAFE_INTEGER);
+      if (aVal !== bVal) return aVal - bVal;
+      return (a.distanceKm ?? Number.MAX_SAFE_INTEGER) - (b.distanceKm ?? Number.MAX_SAFE_INTEGER);
+    });
 
     const areaText = parsed.locationFilter
       ? ` in ${parsed.locationFilter}`
@@ -963,7 +1056,8 @@ export class QuotesService {
       originalRequest: rawRequest,
       correctedRequest: parsed.correctedRequest,
       buyerEmail,
-      message: `I have sent your corrected quote to ${contacted.length} ${contacted.length === 1 ? 'shop' : 'shops'}${areaText}.`,
+      buyerAddress,
+      message: `I have sent your corrected quote to ${contacted.length} ${contacted.length === 1 ? 'shop' : 'shops'}${areaText} and generated downloadable comparison sheets (PDF, Word, Excel).`,
       shops: contacted,
     };
   }

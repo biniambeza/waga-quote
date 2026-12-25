@@ -6,6 +6,10 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { GoogleGenAI } from '@google/genai';
+import {
+  WAGA_DOMAIN_GLOSSARY,
+  WAGA_FEW_SHOT_EXAMPLES,
+} from './waga-knowledge.js';
 
 export interface CatalogProductSummary {
   id: string;
@@ -693,8 +697,9 @@ STRICT GUARDRAILS:
 7. When asked for "top 10", "best suppliers", "around me", "near <place>", or "best price", rank up to 10 real matching rows from the snapshot prioritizing: (a) location match or closest distanceKm, (b) in-stock status, (c) planTier priority (ENTERPRISE > PRO > STARTER), and (d) lowest priceEtb. Set "mode": "TOP_SUPPLIERS" and populate "comparison". Mention clearly if fewer than 10 shops currently exist in the database.
 8. BUDGET RULE: If the user states a maximum budget or price cap (e.g. "less than 1200", "under 1500", "below 2000"), STRICTLY include ONLY matching products whose priceEtb is within that budget in "comparison" — NEVER list over-budget items.
 9. PROJECT COST / MULTI-ITEM ESTIMATE: If the user asks how much a bundle or quantity list costs (e.g. "estimate 50 bags cement and 20 rebar 12mm", "cost for 100 blocks + 2 m3 sand"), set "mode": "PROJECT_ESTIMATE" and populate "estimateRequests" with exact productName, unit, quantity, and preferred shopSlug (from the cheapest in-stock match or the shop the user named). NEVER calculate totals in your head — code will compute exact ETB subtotals and delivery from the real database.
-10. SMART FOLLOW-UPS: Always return 3 short, practical "followUpSuggestions" tailored to the user's question and language (English or Amharic), e.g. ["Compare cheapest delivery fees", "Show only in-stock Dangote bags", "Estimate cost for 50 bags"].
-11. Return STRICT JSON ONLY matching:
+10. MULTI-INTENT SCATTERED MESSAGES: If a user sends a messy, half-formed, or multi-part message (e.g. greeting + location + budget + delivery fee + stock + estimate all in one paragraph), DECOMPOSE every sub-question and answer ALL of them clearly in one well-organized response instead of ignoring part of the message. Never say "I could not understand" when even one construction keyword or shop name is present.
+11. SMART FOLLOW-UPS: Always return 3 short, practical "followUpSuggestions" tailored to the user's question and language (English or Amharic), e.g. ["Compare cheapest delivery fees", "Show only in-stock Dangote bags", "Estimate cost for 50 bags"].
+12. Return STRICT JSON ONLY matching:
 {
   "onTopic": boolean,
   "mode": "COMPARE" | "ANALYZE" | "SHOP_INFO" | "TOP_SUPPLIERS" | "PROJECT_ESTIMATE" | "OFF_TOPIC",
@@ -728,6 +733,10 @@ STRICT GUARDRAILS:
     "preferredArea": string | null
   }
 }
+
+${WAGA_DOMAIN_GLOSSARY}
+
+${WAGA_FEW_SHOT_EXAMPLES}
 
 DATABASE SNAPSHOT (REAL SHOPS & PRODUCTS):
 ${dbSnapshotJson}

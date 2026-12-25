@@ -3,6 +3,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import nodemailer from 'nodemailer';
 
 export type MailDeliveryMode = 'resend' | 'console';
 export type OtpDeliveryMode = MailDeliveryMode;
@@ -136,6 +137,40 @@ export class MailService {
     text: string;
     consoleLabel: string;
   }): Promise<MailDeliveryMode> {
+    const gmailUser = process.env.GMAIL_USER?.trim();
+    const gmailAppPassword = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '');
+    if (gmailUser && gmailAppPassword) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: 'smtp.gmail.com',
+          port: 465,
+          secure: true,
+          auth: { user: gmailUser, pass: gmailAppPassword },
+        });
+        await transporter.sendMail({
+          from: `Waga Quote <${gmailUser}>`,
+          to: input.toEmail,
+          subject: input.subject,
+          html: input.html,
+          text: input.text,
+        });
+        this.logger.log(`Email sent via Gmail SMTP (${gmailUser}) -> ${input.toEmail}`);
+        return 'resend';
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        this.logger.error(`Gmail SMTP failed: ${msg}`);
+        if (process.env.NODE_ENV !== 'production') {
+          this.logger.log(
+            `\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${input.consoleLabel}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+          );
+          return 'console';
+        }
+        throw new ServiceUnavailableException(
+          'Could not send email via Gmail SMTP. Check GMAIL_APP_PASSWORD.',
+        );
+      }
+    }
+
     const apiKey = process.env.RESEND_API_KEY?.trim();
     const from =
       process.env.EMAIL_FROM?.trim() || 'Waga Quote <onboarding@resend.dev>';
@@ -171,7 +206,16 @@ export class MailService {
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
       this.logger.error(`Resend API error (${response.status}): ${errorText}`);
-      // Do not block checkout completion on transient email failures when logged cleanly.
+      // In local dev, log the OTP to the terminal instead of blocking testing with Resend sandbox limits.
+      if (process.env.NODE_ENV !== 'production') {
+        this.logger.warn(
+          `Falling back to console delivery for ${input.toEmail} (Resend sandbox only sends to your own verified Resend email unless a custom domain is verified).`,
+        );
+        this.logger.log(
+          `\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${input.consoleLabel}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+        );
+        return 'console';
+      }
       if (input.subject.includes('verification code')) {
         throw new ServiceUnavailableException(
           'Could not send verification email right now. Please try resending in a moment.',

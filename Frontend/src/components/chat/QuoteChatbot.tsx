@@ -769,6 +769,8 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
       const broadcast = await api.broadcastQuote({
         request: trimmed,
         buyerEmail: buyerEmail.trim() || undefined,
+        userLat: userCoords?.lat ?? null,
+        userLng: userCoords?.lng ?? null,
       });
       setMessages((prev) => [
         ...prev,
@@ -776,7 +778,8 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
           id: `a-${Date.now()}`,
           sender: 'agent',
           text: broadcast.message,
-          broadcastResponse: broadcast,
+          broadcastResponse: broadcast.assistantResponse ? undefined : broadcast,
+          assistantResponse: broadcast.assistantResponse,
         },
       ]);
       if (user) {
@@ -804,20 +807,80 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
     }
   }
 
-  function printBroadcastQuote(broadcast: BroadcastQuoteResponse) {
+  function buildComparisonDocHtml(broadcast: BroadcastQuoteResponse) {
     const rowsHtml = broadcast.shops
-      .map(
-        (s, idx) =>
-          `<tr><td style="padding:8px;border-bottom:1px solid #e5e2d9">#${idx + 1}</td><td style="padding:8px;border-bottom:1px solid #e5e2d9"><strong>${s.name}</strong><br/><span style="font-size:11px;color:#555">${s.address || s.location || 'Addis Ababa'}</span></td><td style="padding:8px;border-bottom:1px solid #e5e2d9;font-family:monospace;font-size:11px">${s.contactEmail || '—'}</td></tr>`,
-      )
+      .map((s, idx) => {
+        const sub =
+          typeof s.subtotal === 'number' && s.subtotal > 0
+            ? `${Math.round(s.subtotal).toLocaleString('en-US')} ETB`
+            : 'Shop confirms';
+        const del = s.deliveryFeeLabel || (s.deliveryFee === null ? 'Unknown (TBD)' : `${Math.round(s.deliveryFee ?? 0).toLocaleString('en-US')} ETB`);
+        const tot =
+          typeof s.total === 'number' && s.total > 0
+            ? `${Math.round(s.total).toLocaleString('en-US')} ETB`
+            : typeof s.subtotal === 'number' && s.subtotal > 0
+              ? `${Math.round(s.subtotal).toLocaleString('en-US')} ETB + delivery`
+              : 'Pending';
+        const dist = typeof s.distanceKm === 'number' ? `${s.distanceKm} km` : '—';
+        return `<tr>
+          <td style="padding:8px;border:1px solid #e5e2d9">#${idx + 1}</td>
+          <td style="padding:8px;border:1px solid #e5e2d9"><strong>${s.name}</strong><br/><span style="font-size:11px;color:#555">${s.address || s.location || 'Addis Ababa'}</span></td>
+          <td style="padding:8px;border:1px solid #e5e2d9;font-family:monospace;font-size:11px">${dist}</td>
+          <td style="padding:8px;border:1px solid #e5e2d9;font-family:monospace;font-size:11px">${sub}</td>
+          <td style="padding:8px;border:1px solid #e5e2d9;font-family:monospace;font-size:11px">${del}</td>
+          <td style="padding:8px;border:1px solid #e5e2d9;font-family:monospace;font-size:11px;font-weight:bold;color:#047857">${tot}</td>
+          <td style="padding:8px;border:1px solid #e5e2d9;font-family:monospace;font-size:10px">${s.contactEmail || '—'}</td>
+        </tr>`;
+      })
       .join('');
-    const html = `<!doctype html><html><head><title>WagaQuote - Material Quote</title><style>body{font-family:Arial,sans-serif;max-width:720px;margin:32px auto;color:#111419}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:16px}th{text-align:left;background:#0b0d10;color:#f59e0b;padding:8px;font-size:12px}.box{background:#faf9f6;border:1px solid #e5e2d9;border-radius:10px;padding:14px;margin:16px 0}</style></head><body><h1>WagaQuote</h1><p style="color:#555;font-size:13px;margin:0">Verified Construction Material Quote Summary · ${new Date().toLocaleDateString()}</p><div class="box"><div style="font-size:11px;text-transform:uppercase;color:#666;font-weight:bold">Corrected Quote Sent</div><p style="font-size:15px;font-weight:600;margin:6px 0 0">${broadcast.correctedRequest}</p></div><p style="font-size:13px">${broadcast.message}</p><table><thead><tr><th>#</th><th>Supplier</th><th>Contact Email</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
-    const win = window.open('', '_blank', 'width=800,height=700');
+    return `<!doctype html><html><head><meta charset="utf-8"/><title>WagaQuote Comparison</title><style>body{font-family:Arial,sans-serif;max-width:960px;margin:28px auto;color:#111419}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:16px}th{text-align:left;background:#0b0d10;color:#f59e0b;padding:8px;font-size:11px}.box{background:#faf9f6;border:1px solid #e5e2d9;border-radius:8px;padding:12px 14px;margin:14px 0}</style></head><body><h1>WagaQuote Supplier Quote Comparison</h1><p style="color:#555;font-size:12px;margin:0">Generated ${new Date().toLocaleString()}${broadcast.buyerAddress ? ` · Buyer Location: ${broadcast.buyerAddress}` : ''}</p><div class="box"><div style="font-size:10px;text-transform:uppercase;color:#666;font-weight:bold">Corrected Quote Request</div><p style="font-size:14px;font-weight:700;margin:4px 0 0">${broadcast.correctedRequest}</p></div><table><thead><tr><th>#</th><th>Supplier &amp; Address</th><th>Distance</th><th>Materials</th><th>Delivery</th><th>Total Value</th><th>Contact</th></tr></thead><tbody>${rowsHtml}</tbody></table><p style="font-size:10px;color:#666;margin-top:14px">Unknown delivery fees are marked TBD (never 0 ETB). Prices are pulled strictly from each registered shop&apos;s live price list.</p></body></html>`;
+  }
+
+  function printBroadcastQuote(broadcast: BroadcastQuoteResponse) {
+    const html = buildComparisonDocHtml(broadcast);
+    const win = window.open('', '_blank', 'width=980,height=720');
     if (!win) return;
     win.document.write(html);
     win.document.close();
     win.focus();
     win.print();
+  }
+
+  function downloadBroadcastDoc(broadcast: BroadcastQuoteResponse) {
+    const html = buildComparisonDocHtml(broadcast);
+    const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `wagaquote-comparison-${Date.now()}.doc`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function downloadBroadcastExcel(broadcast: BroadcastQuoteResponse) {
+    const XLSX = await import('xlsx');
+    const sheetRows = broadcast.shops.map((s, idx) => ({
+      Rank: idx + 1,
+      Supplier: s.name,
+      Location: s.address || s.location || 'Addis Ababa',
+      DistanceKm: typeof s.distanceKm === 'number' ? s.distanceKm : 'N/A',
+      MaterialsSubtotalETB: s.subtotal && s.subtotal > 0 ? s.subtotal : 'Shop confirms',
+      DeliveryFeeETB:
+        s.deliveryFee === null || s.deliveryFee === undefined
+          ? 'Unknown (TBD)'
+          : s.deliveryFee,
+      TotalValueETB:
+        typeof s.total === 'number' && s.total > 0
+          ? s.total
+          : s.subtotal && s.subtotal > 0
+            ? `${s.subtotal} + delivery`
+            : 'Pending',
+      ContactEmail: s.contactEmail || '',
+    }));
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(sheetRows);
+    XLSX.utils.book_append_sheet(wb, ws, 'Quote Comparison');
+    XLSX.writeFile(wb, `wagaquote-comparison-${Date.now()}.xlsx`);
   }
 
   async function handleImageUpload(file: File | undefined) {
@@ -936,11 +999,21 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
         try {
           const audioBase64 = await blobToBase64(blob);
           if (chatMode === 'ask') {
+            const historyPayload = messages
+              .filter((m) => !m.error && m.text.trim().length > 0)
+              .slice(-6)
+              .map((m) => ({
+                role: (m.sender === 'user' ? 'user' : 'assistant') as
+                  | 'user'
+                  | 'assistant',
+                text: m.text.slice(0, 400),
+              }));
             const assistantResponse = await api.askShopAssistantVoice({
               audioBase64,
               mimeType: actualMime,
               userLat: userCoords?.lat ?? null,
               userLng: userCoords?.lng ?? null,
+              history: historyPayload,
             });
             setMessages((prev) => [
               ...prev.map((m) =>
@@ -1580,18 +1653,34 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                     : 'shops'}
                                 </p>
                               </div>
-                              {msg.broadcastResponse.locationFilter && (
-                                <span className="rounded-full bg-carbon-900 px-2.5 py-0.5 font-mono text-[9px] font-bold uppercase text-brand-amber">
-                                  {msg.broadcastResponse.locationFilter}
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => printBroadcastQuote(msg.broadcastResponse!)}
-                                className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
-                              >
-                                Print / PDF
-                              </button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {msg.broadcastResponse.locationFilter && (
+                                  <span className="rounded-full bg-carbon-900 px-2.5 py-0.5 font-mono text-[9px] font-bold uppercase text-brand-amber">
+                                    {msg.broadcastResponse.locationFilter}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => printBroadcastQuote(msg.broadcastResponse!)}
+                                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
+                                >
+                                  PDF
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => downloadBroadcastDoc(msg.broadcastResponse!)}
+                                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-carbon-900 hover:bg-stone-100"
+                                >
+                                  Word (.doc)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void downloadBroadcastExcel(msg.broadcastResponse!)}
+                                  className="rounded-lg bg-carbon-900 px-2.5 py-1 text-[10px] font-semibold text-brand-amber hover:bg-carbon-800"
+                                >
+                                  Excel (.xlsx)
+                                </button>
+                              </div>
                             </div>
 
                             {/* Clean spell-corrected quote shown back to buyer */}
@@ -1658,6 +1747,14 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                           </div>
                                           <p className="truncate text-[11px] text-ink-500">
                                             {s.address || s.location || 'Addis Ababa'}
+                                            {typeof s.distanceKm === 'number' && (
+                                              <span className="ml-1.5 font-mono font-semibold text-emerald-700">
+                                                · {s.distanceKm} km away
+                                              </span>
+                                            )}
+                                          </p>
+                                          <p className="font-mono text-[10px] text-ink-600">
+                                            Delivery: {s.deliveryFeeLabel || 'Unknown (TBD)'}
                                           </p>
                                           {s.contactEmail && (
                                             <p className="font-mono text-[10px] text-ink-700">
@@ -1667,12 +1764,16 @@ export function QuoteChatbot({ initialShopSlug }: { initialShopSlug?: string }) 
                                         </div>
                                       </div>
 
-                                      <div className="flex shrink-0 flex-col items-end gap-1.5">
-                                        {typeof s.subtotal === 'number' && s.subtotal > 0 && (
+                                      <div className="flex shrink-0 flex-col items-end gap-1">
+                                        {typeof s.total === 'number' && s.total > 0 ? (
                                           <span className="font-mono text-xs font-bold text-emerald-700">
+                                            Total: {formatEtb(s.total)}
+                                          </span>
+                                        ) : typeof s.subtotal === 'number' && s.subtotal > 0 ? (
+                                          <span className="font-mono text-xs font-bold text-carbon-900">
                                             Est. {formatEtb(s.subtotal)}
                                           </span>
-                                        )}
+                                        ) : null}
                                         {mapUrl && (
                                           <a
                                             href={mapUrl}
