@@ -50,6 +50,7 @@ Customer (/chat text or voice)
 - **Cost of doing it by hand:** `40 quotes/day × 5 min = 3.3 staff hours/day` plus lost sales from slow replies and pricing mistakes.
 - **Pricing model:** Freemium Starter plan + monthly shop subscription tiers (Pro Supplier / Enterprise Yard, shown on `/plans`).
 - **Running costs:** Gemini Flash Lite API usage + Neon PostgreSQL + Vercel/Render hosting (free/low-cost tiers at early scale).
+- **Real shop validation:** *[Add 1 exact quote from a real construction material shop after demoing live before 20:00 — do not submit with a placeholder.]*
 
 ## 6. Constraints & Solutions *(Creative Problem-Solving — 15%)*
 - **Chapa v1 → v2 API mismatch:** Our `CHAPA_TEST_PRIV_...` key returned `401` on legacy `api.chapa.co/v1` because new Chapa test keys use **API v2** (`api.chapa.global/v2`, santim amounts, 20-char `merchant_reference` max, uppercase `SUCCESS`).  
@@ -58,6 +59,6 @@ Customer (/chat text or voice)
   *Solution:* Added `5s` SMTP timeouts and integrated the **Brevo HTTPS API** (port `443`, free 300/day to any email address) in `Backend/src/mail/mail.service.ts`, verified live on Render.
 
 ## 7. Data Sources & Reused Code
-- **Data sources:** 10 clean sample demo Ethiopian construction material shops and synthetic catalogs (public/sample data only; zero personal emails). No customer phone numbers or private personal details are collected.
+- **Data sources:** 10 clean sample demo Ethiopian construction material shops and synthetic catalogs (public/sample data only; zero personal emails). No customer phone numbers or private personal details are collected *(Chapa's own hosted test checkout accepts Chapa's public test number `251900000000`, which Waga Quote never stores)*.
 - **Earlier reused code:** None — built from scratch during 24–25 December 2026 using standard open-source libraries (Next.js, NestJS, Prisma, Tailwind CSS, `@google/genai`, `xlsx`).
 - **AI services used:** Google Gemini API (`gemini-3.5-flash-lite`) with OpenRouter fallback (`gemma-4-31b-it:free` → `gemma-4-26b-a4b-it:free` → `openrouter/free`).

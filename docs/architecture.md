@@ -12,8 +12,8 @@ flowchart LR
     API --> Gemini["Gemini API (Text, Vision, Voice)"]
     API --> DB["Neon PostgreSQL (Prisma 7)"]
     API --> Cloud["Cloudinary (Media Storage)"]
-    API --> Resend["Resend (OTP & Quote Reply Emails)"]
-    API --> Chapa["Chapa (Subscription Checkout)"]
+    API --> Mail["Brevo HTTPS API (Gmail / Resend fallback)"]
+    API --> Chapa["Chapa API v2 / v1 (Test Mode Checkout)"]
 ```
 
 ## Core Business & Safety Invariants
@@ -22,7 +22,7 @@ flowchart LR
 2. **Strict Unit Matching:** In Ethiopia, `50 kg bag` (`ጆንያ` / `ከረጢት`) is strictly separate from `quintal (100 kg)` (`ኩንታል`).
 3. **Honest Delivery Fees:** Unknown `deliveryFee` stays `null` in the DB and renders as `"Unknown (Owner confirms)"` — never `0 ETB`.
 4. **Strict Shop Ownership Isolation:** Users authenticate with their email account first (`POST /auth/login`). Registering a shop happens inside the authenticated account (`/dashboard`). Unlocking any shop in `/dashboard` calls `POST /auth/shop-login` which requires both the user JWT **and** ownership verification (`shop.ownerId === actor.id`).
-5. **Verified Payment Flow:** Paid subscription plans (`PRO` / `ENTERPRISE`) remain `PENDING_PAYMENT` until verified server-side via Chapa. Sandbox bypass is disabled whenever `CHAPA_SECRET_KEY` is configured.
+5. **Verified Payment Flow:** Paid subscription plans (`PRO` / `ENTERPRISE`) remain `PENDING_PAYMENT` until verified server-side via **Chapa API v2** (`api.chapa.global/v2`) or legacy v1 (`api.chapa.co/v1`). Sandbox bypass is disabled whenever `CHAPA_SECRET_KEY` is configured, and in production requires explicit `ALLOW_SANDBOX_PAYMENTS=true`.
 
 ## Repository Structure
 
@@ -40,18 +40,19 @@ waga-quote/
 │       ├── subscriptions/      # Plans & real-data market ranking stats
 │       ├── payments/           # Chapa initialize, verify, credential email dispatch
 │       ├── uploads/            # Cloudinary signed uploads
-│       ├── mail/               # Resend email delivery (OTP, credentials, quote replies)
-│       ├── orders/             # Legacy order endpoints
+│       ├── mail/               # Brevo HTTPS API (primary), Gmail SMTP & Resend fallback
+│       ├── orders/             # Guest order creation, WQ-XXXXXX lookup, owner Confirm/Reject
 │       └── prisma/             # PrismaService lifecycle & adapter-pg
 ├── Frontend/                   # Next.js 16 + React 19 + Tailwind CSS v4
 │   ├── public/images/          # Architectural hero warehouse photography
 │   └── src/
-│       ├── app/                # /, /chat, /login, /register, /plans, /checkout, /dashboard
+│       ├── app/                # /, /chat, /order, /login, /register, /plans, /checkout, /dashboard
 │       ├── components/
 │       │   ├── auth/           # LoginForm, RegisterForm (user-only), OtpVerificationStep
 │       │   ├── chat/           # QuoteChatbot, SuppliersMap (interactive multi-pin OSM map)
 │       │   ├── checkout/       # ChapaCheckout
-│       │   ├── dashboard/      # OwnerDashboard, DashboardAnalytics, PricingAdvisorCard, ShopLoginModal
+│       │   ├── dashboard/      # OwnerDashboard, DashboardAnalytics, PricingAdvisorCard, BulkImportPanel, ProductImageUploader, ShopLoginModal
+│       │   ├── order/          # OrderLookup (/order?code=WQ-XXXXXX tracking)
 │       │   ├── landing/        # HeroSection, AboutAndHowItWorks, PricingSection, FaqSection
 │       │   ├── layout/         # Navbar (transparent over hero), Footer
 │       │   └── plans/          # Dedicated 3-column /plans packaging page
@@ -63,6 +64,7 @@ waga-quote/
 
 - **Shop** — Profile, coordinates (`latitude`, `longitude`), branding (`logoUrl`, `photoUrls`), delivery rules, dedicated `loginUsername` + hashed `loginPasswordHash`, `ownerId`.
 - **Product** — English/Amharic names, SKU, aliases, unit, price, `stockQty`, `inStock`, multi-image URLs, `priceUpdatedAt`.
-- **Quote** — `rawRequest`, `correctedRequest`, optional `buyerEmail`, `itemsJson`, `subtotal`, `deliveryFee`, `total`, `validUntil`, `status`, `ownerNote`.
+- **Quote** — `rawRequest`, `correctedRequest`, optional `buyerEmail`, `itemsJson`, `subtotal`, `deliveryFee`, `total`, `validUntil`, `status` (`READY` / `NEEDS_CLARIFICATION` / `NEEDS_OWNER` / `REPLIED`), `ownerNote`.
+- **Order** — `referenceCode` (`WQ-XXXXXX`), `deliveryMethod` (`PICKUP` / `DELIVERY`), `status` (`PENDING` / `CONFIRMED` / `REJECTED`), `rejectionReason`, `customerNote`, linked to `Quote` and `Shop`.
 - **SubscriptionPlan / ShopSubscription / Payment** — `STARTER` (Free), `PRO` (1,500 ETB/mo, Top 25%), `ENTERPRISE` (4,500 ETB/mo, Top 10%), Chapa `txRef` tracking & activation.
 - **User / EmailOtp** — `USER`, `SHOP_OWNER`, `ADMIN` roles with scrypt password hashing, HS256 JWTs, and 6-digit email OTP verification.

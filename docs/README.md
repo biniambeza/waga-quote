@@ -13,6 +13,7 @@ Buyers describe materials in **English, Amharic (`አማርኛ`), mixed text, vo
 | [features.md](./features.md) | Complete list of built AI, buyer, shop owner, security, billing, and UI features |
 | [api-reference.md](./api-reference.md) | Backend REST API endpoints by module with auth requirements |
 | [setup-and-run.md](./setup-and-run.md) | Environment setup, Neon DB push & seed commands, running locally, and demo accounts |
+| [submission-one-pager.md](./submission-one-pager.md) | One-page final hackathon submission summary (live links, AI examples, constraints, commercial model) |
 
 ## Core Principle
 
