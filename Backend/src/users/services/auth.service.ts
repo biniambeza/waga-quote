@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { randomBytes, randomInt } from 'node:crypto';
-import type { OtpDeliveryMode } from '../../mail/mail.service.js';
+import { MailService, type OtpDeliveryMode } from '../../mail/mail.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type {
   ChangePasswordInput,
@@ -83,6 +83,7 @@ export class AuthService {
     private readonly passwordService: PasswordService,
     private readonly tokenService: TokenService,
     private readonly otpService: OtpService,
+    private readonly mailService: MailService,
   ) {}
 
   async register(input: RegisterInput): Promise<RegisterPendingResponse> {
@@ -461,6 +462,25 @@ export class AuthService {
 
       return { shop, user, requiresPayment: (plan?.priceMonthly ?? 0) > 0 };
     });
+
+    // Always email the newly generated shop login credentials via nodemailer right away.
+    const frontendBase = (process.env.FRONTEND_URL ?? 'http://localhost:3000')
+      .split(',')[0]
+      .trim()
+      .replace(/\/+$/, '');
+    await this.mailService
+      .sendCredentialsEmail({
+        toEmail: result.user.email,
+        shopName: result.shop.name,
+        planName: selectedTier,
+        tempPassword: '(Use your existing account password)',
+        shopUsername: loginUsername,
+        shopTempPassword: loginPasswordPlain,
+        loginUrl: `${frontendBase}/dashboard`,
+      })
+      .catch(() => {
+        // Non-blocking: still return credentials in response if email fails transiently.
+      });
 
     const tokens = this.tokenService.signAccessToken(
       result.user.id,

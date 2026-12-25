@@ -56,7 +56,8 @@ export function PricingSection() {
             Simple monthly pricing for suppliers.
           </h2>
           <p className="mt-2 text-sm text-ink-600">
-            Free for buyers. Suppliers pick a growth tier and pay securely via Chapa.
+            Free for buyers. Suppliers pick a growth tier — demo checkout runs in
+            Chapa Test Mode (no real money charged).
           </p>
         </div>
 

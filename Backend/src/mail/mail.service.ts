@@ -46,9 +46,19 @@ export class MailService {
     shopName: string;
     planName: string;
     tempPassword: string;
+    shopUsername?: string;
+    shopTempPassword?: string;
     loginUrl: string;
   }): Promise<MailDeliveryMode> {
-    const { toEmail, shopName, planName, tempPassword, loginUrl } = params;
+    const {
+      toEmail,
+      shopName,
+      planName,
+      tempPassword,
+      shopUsername,
+      shopTempPassword,
+      loginUrl,
+    } = params;
     const html = `
       <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e5e2d9;border-radius:16px;background:#ffffff;color:#111419;">
         <div style="background:#0b0d10;color:#ffffff;padding:16px 20px;border-radius:12px;margin-bottom:20px;">
@@ -56,11 +66,21 @@ export class MailService {
           <h2 style="margin:6px 0 0;font-size:20px;">Welcome, ${shopName}!</h2>
         </div>
         <p style="margin:0 0 16px;font-size:14px;color:#4b5260;line-height:1.5;">
-          Your <strong>${planName}</strong> subscription is active. Use the login credentials below to access your shop dashboard. You can change your password anytime under <strong>Security</strong>.
+          Your <strong>${planName}</strong> subscription is active. Use the credentials below to sign in and unlock your shop dashboard. You can change both passwords anytime under <strong>Security</strong>.
         </p>
         <div style="background:#faf9f6;border:1px solid #e5e2d9;border-radius:12px;padding:16px;font-family:monospace;font-size:13px;color:#111419;">
-          <div style="margin-bottom:8px;"><strong>Username / Email:</strong> ${toEmail}</div>
-          <div><strong>Temporary Password:</strong> ${tempPassword}</div>
+          <div style="font-weight:700;margin-bottom:6px;color:#92400e;">1. Owner Account Login (/login)</div>
+          <div style="margin-bottom:4px;"><strong>Email:</strong> ${toEmail}</div>
+          <div style="margin-bottom:${shopUsername ? '14px' : '0'};"><strong>Temporary Password:</strong> ${tempPassword}</div>
+          ${
+            shopUsername && shopTempPassword
+              ? `<div style="border-top:1px solid #e5e2d9;padding-top:12px;">
+                  <div style="font-weight:700;margin-bottom:6px;color:#92400e;">2. Shop Dashboard Unlock Pop-up (/dashboard)</div>
+                  <div style="margin-bottom:4px;"><strong>Shop Username:</strong> ${shopUsername}</div>
+                  <div><strong>Shop Password:</strong> ${shopTempPassword}</div>
+                </div>`
+              : ''
+          }
         </div>
         <div style="margin-top:20px;">
           <a href="${loginUrl}" style="display:inline-block;background:#f59e0b;color:#0b0d10;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:10px;font-size:14px;">
@@ -68,17 +88,22 @@ export class MailService {
           </a>
         </div>
         <p style="margin:18px 0 0;font-size:11px;color:#6b7280;">
-          Please change your temporary password after signing in.
+          Please change your temporary passwords after signing in.
         </p>
       </div>
     `;
+
+    const shopBlock =
+      shopUsername && shopTempPassword
+        ? `\n\nShop Dashboard Unlock Pop-up:\nShop Username: ${shopUsername}\nShop Password: ${shopTempPassword}`
+        : '';
 
     return this.dispatch({
       toEmail,
       subject: `Your WagaQuote login credentials for ${shopName}`,
       html,
-      text: `Welcome to WagaQuote! Your ${planName} plan for ${shopName} is active.\nUsername: ${toEmail}\nTemporary Password: ${tempPassword}\nLogin: ${loginUrl}\nPlease change your password after signing in.`,
-      consoleLabel: `[DEV CREDENTIALS EMAIL]\nTo: ${toEmail}\nShop: ${shopName} (${planName})\nUsername: ${toEmail}\nTemp Password: ${tempPassword}\nLogin URL: ${loginUrl}`,
+      text: `Welcome to WagaQuote! Your ${planName} plan for ${shopName} is active.\n\nOwner Login:\nEmail: ${toEmail}\nTemporary Password: ${tempPassword}${shopBlock}\n\nLogin: ${loginUrl}\nPlease change your temporary passwords after signing in.`,
+      consoleLabel: `[DEV CREDENTIALS EMAIL]\nTo: ${toEmail}\nShop: ${shopName} (${planName})\nOwner Email: ${toEmail}\nOwner Temp Password: ${tempPassword}${shopBlock}\nLogin URL: ${loginUrl}`,
     });
   }
 

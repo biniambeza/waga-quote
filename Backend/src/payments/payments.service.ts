@@ -282,7 +282,24 @@ export class PaymentsService {
       let tempPassword: string | null = null;
       if (!payment.credentialsSent) {
         tempPassword = generateTempPassword();
-        const passwordHash = await this.passwordService.hash(tempPassword);
+        const shopTempPassword = generateTempPassword();
+        const shopUsername =
+          payment.shop.loginUsername ||
+          `${payment.shop.slug.replace(/[^a-z0-9]/g, '').slice(0, 12)}-${randomBytes(2).toString('hex')}`;
+        const [passwordHash, shopPasswordHash] = await Promise.all([
+          this.passwordService.hash(tempPassword),
+          this.passwordService.hash(shopTempPassword),
+        ]);
+
+        await this.prisma.shop.update({
+          where: { id: payment.shopId },
+          data: {
+            loginUsername: shopUsername,
+            loginPasswordHash: shopPasswordHash,
+            mustChangeShopPassword: true,
+          },
+        });
+
         safeUser = (await this.prisma.user.update({
           where: { id: payment.userId },
           data: {
@@ -305,6 +322,8 @@ export class PaymentsService {
           shopName: payment.shop.name,
           planName: payment.plan.name,
           tempPassword,
+          shopUsername,
+          shopTempPassword,
           loginUrl: `${frontendBase}/login`,
         });
 
