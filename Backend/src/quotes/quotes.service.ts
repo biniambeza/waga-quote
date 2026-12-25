@@ -617,6 +617,8 @@ export class QuotesService {
 
       return {
         ...aiResult,
+        onTopic: bom ? true : aiResult.onTopic,
+        mode: bom ? ('PROJECT_ESTIMATE' as const) : aiResult.mode,
         answer: bom
           ? `${bom.summary}\n\n${aiResult.answer}`
           : aiResult.answer,
