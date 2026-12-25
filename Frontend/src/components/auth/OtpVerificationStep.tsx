@@ -143,8 +143,8 @@ export function OtpVerificationStep({
         <div className="mt-4 flex items-start gap-2 rounded-xl border border-ice-200 bg-ice-50 px-3.5 py-2.5 text-xs text-ink-700">
           <ShieldCheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
           <span>
-            Dev mode: no <code>RESEND_API_KEY</code> is set, so your 6-digit code is printed
-            in the <strong>Backend terminal</strong>.
+            Dev mode: no email API key (<code>BREVO_API_KEY</code> / <code>RESEND_API_KEY</code>) is
+            active, so your 6-digit code is printed in the <strong>Backend terminal</strong>.
           </span>
         </div>
       )}

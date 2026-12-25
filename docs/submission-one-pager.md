@@ -18,8 +18,8 @@ Waga Quote is a web application with an AI agent for **Ethiopian construction ma
   - Multi-shop AI quoting by text & voice in Amharic, English, and mixed input (`/chat`): **Build Quote** broadcasts across 10 clean sample demo shops with PDF/Word/Excel export; **Ask & Compare** includes the supplier map; **`Quote & Order →`** / **`Quote this shop`** opens a verified single-shop quote card.
   - Deterministic pricing engine (`quote-calculator.ts`) with strict unit-family checks, `priceUpdatedAt` per item, `null` delivery fee shown as `Unknown` (never `0`), and 48h `validUntil`.
   - Guest order confirmation (`Confirm Order` on any single-shop `READY` quote) & reference-code tracking (`/order?code=WQ-XXXXXX`).
-  - Shop owner portal (`/login` → `/dashboard`) with JWT/RBAC, **`Orders`** tab (confirm/reject with required reason + answer `NEEDS_OWNER` escalations), **`Quotes`** tab (email replies), **`Products & Stock`** tab (CRUD + bulk `.xlsx` import), analytics, and Chapa v1 **Sandbox / Test Mode** checkout.
-  - 32/32 passing Backend unit tests; clean Frontend `tsc`, `eslint`, and `next build` (0 errors).
+  - Shop owner portal (`/login` → `/dashboard`) with JWT/RBAC, **`Orders`** tab (confirm/reject with required reason + answer `NEEDS_OWNER` escalations), **`Quotes`** tab (email replies), **`Products & Stock`** tab (CRUD + bulk `.xlsx` import), analytics, **Brevo HTTPS** OTP/credential emails, and live **Chapa API v2 Test Mode** hosted checkout redirect & verification.
+  - `21/21` automated QA prompts passing live on Render; `32/32` passing Backend unit tests; clean Frontend `tsc`, `eslint`, and `next build` (0 errors).
 
 ## 3. How We Used AI & Mistakes We Caught and Fixed *(Effective Use of AI — 25%)*
 We used AI coding assistants to accelerate scaffolding, UI, and tests, while reviewing outputs against live runs and unit tests:
@@ -29,7 +29,7 @@ We used AI coding assistants to accelerate scaffolding, UI, and tests, while rev
    *Fix:* Added `ጆንያ / jonya / ከረጢት = 50 kg bag` (strictly distinct from `ኩንታል / quintal`) to `GeminiService` and `quote-calculator.ts` with a unit test, and verified `HTTP 201` quoting against live sample shop catalogs.
 3. **Broken clarification follow-up:** Replying `"yes"` to a `NEEDS_CLARIFICATION` prompt in the AI-generated frontend sent `"yes"` as a standalone request instead of answering the clarification.  
    *Fix:* Updated `sendTextQuote` in `QuoteChatbot.tsx` to carry forward the original `rawRequest`, `shopSlug`, and `clarifications: [reply]` via `requestSingleShopQuote`.
-3. **Deprecated model & React lint bug:** The scaffolded code used `gemini-2.5-flash` (which returned `404` on new Google AI Studio keys) and called `setState` synchronously inside `useEffect` (failing ESLint).  
+4. **Deprecated model & React lint bug:** The scaffolded code used `gemini-2.5-flash` (which returned `404` on new Google AI Studio keys) and called `setState` synchronously inside `useEffect` (failing ESLint).  
    *Fix:* Upgraded to `gemini-3.5-flash-lite` (verified live) and wrapped effect state updates in `queueMicrotask` with cancellation guards.
 
 ## 4. Architecture & Key Design Choice *(Technical Depth — 15%)*
@@ -51,9 +51,11 @@ Customer (/chat text or voice)
 - **Pricing model:** Freemium Starter plan + monthly shop subscription tiers (Pro Supplier / Enterprise Yard, shown on `/plans`).
 - **Running costs:** Gemini Flash Lite API usage + Neon PostgreSQL + Vercel/Render hosting (free/low-cost tiers at early scale).
 
-## 6. One Constraint & Solution *(Creative Problem-Solving — 15%)*
-- **Constraint:** Our Chapa merchant account remained *"waiting for analysis"*, blocking access to a live `CHAPA_SECRET_KEY` test key during the 48-hour build.
-- **Solution:** Implemented a clean `sandbox` checkout mode in `Backend/src/payments/payments.service.ts` (`mode = chapaKey ? 'chapa' : 'sandbox'`) so the plan/checkout flow remains testable end-to-end without taking real payments.
+## 6. Constraints & Solutions *(Creative Problem-Solving — 15%)*
+- **Chapa v1 → v2 API mismatch:** Our `CHAPA_TEST_PRIV_...` key returned `401` on legacy `api.chapa.co/v1` because new Chapa test keys use **API v2** (`api.chapa.global/v2`, santim amounts, 20-char `merchant_reference` max, uppercase `SUCCESS`).  
+  *Solution:* Added dual v1/v2 support in `Backend/src/payments/payments.service.ts` with 18-char `WQ-<base36>-<hex>` references, verified live end-to-end redirecting to `checkout.chapa.global/test/...` and back to `/dashboard` (with `ALLOW_SANDBOX_PAYMENTS=true` opt-in fallback).
+- **Render Free Tier SMTP block:** Outbound ports `25`/`465`/`587` are blocked on Render Free Tier, causing Gmail SMTP signup OTPs to hang, while Resend's default sender restricts recipients.  
+  *Solution:* Added `5s` SMTP timeouts and integrated the **Brevo HTTPS API** (port `443`, free 300/day to any email address) in `Backend/src/mail/mail.service.ts`, verified live on Render.
 
 ## 7. Data Sources & Reused Code
 - **Data sources:** 10 clean sample demo Ethiopian construction material shops and synthetic catalogs (public/sample data only; zero personal emails). No customer phone numbers or private personal details are collected.
